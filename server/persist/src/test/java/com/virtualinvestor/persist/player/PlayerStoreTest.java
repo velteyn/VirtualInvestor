@@ -167,6 +167,10 @@ class PlayerStoreTest {
         assertEquals(0.001, store.bank("first-ledger").orElseThrow().seriesRate());
         assertEquals(1.00, store.bank("first-ledger").orElseThrow().seriesMinimum());
         assertEquals(2.00, store.bank("meridian").orElseThrow().seriesMinimum());
+        assertEquals(1.0, store.bank("first-ledger").orElseThrow().marginRateMultiplier());
+        assertEquals(1.2, store.bank("meridian").orElseThrow().marginRateMultiplier());
+        assertEquals(1.5, store.bank("apex").orElseThrow().marginRateMultiplier());
+        assertEquals(0.0005, store.bank("first-ledger").orElseThrow().borrowFeeDailyRate());
     }
 
     @Test

@@ -109,6 +109,8 @@ export interface BankResponse {
   custodyRate: number;
   seriesRate: number;
   seriesMinimum: number;
+  marginRateMultiplier: number;
+  borrowFeeDailyRate: number;
 }
 
 export interface FillRow {

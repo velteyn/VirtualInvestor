@@ -28,7 +28,7 @@ function mount() {
         { symbol: 'NVDO', netQty: 10, avgPrice: 640, realized: 0, locked: 0 },
         { symbol: 'NVDO-F', netQty: 5, avgPrice: 640, realized: 0, locked: 1600 },
       ],
-      account: { cash: 90_000, realizedPnl: 0, feesPaid: 0, lockedMargin: 1600 },
+      account: { cash: 90_000, realizedPnl: 0, feesPaid: 0, lockedMargin: 1600, debit: 0, interestAccrued: 0, restrictedCollateral: 0 },
     }),
     onChange: () => () => undefined,
   } as unknown as VirtualInvestorTradeFeed;

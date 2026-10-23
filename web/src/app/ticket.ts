@@ -132,6 +132,79 @@ export interface BankTerms {
   ticketMinimum: number;
   seriesRate: number;
   seriesMinimum: number;
+  marginRateMultiplier: number;
+  borrowFeeDailyRate: number;
+}
+
+/**
+ * Preset daily margin-loan rate, mirroring the server's `RealismPreset`
+ * (the ticket needs it for interest estimates; the server stays authoritative
+ * at validation). Unknown presets fall back to REALISTIC.
+ */
+export function marginDailyRateForPreset(preset: string | undefined): number {
+  switch ((preset ?? '').toLowerCase()) {
+    case 'arcade':
+      return 0.0005;
+    case 'hardcore':
+      return 0.002;
+    default:
+      return 0.001;
+  }
+}
+
+/**
+ * Preset initial-margin fraction for stock buys, mirroring the server's
+ * `RealismPreset` (the ticket needs it for the affordability guard; the
+ * server stays authoritative at validation).
+ */
+export function initialMarginForPreset(preset: string | undefined): number {
+  switch ((preset ?? '').toLowerCase()) {
+    case 'arcade':
+      return 0.25;
+    default:
+      return 0.50;
+  }
+}
+
+export interface SpotMarginPreview {
+  cost: number;
+  fee: number;
+  /** Cash the broker lends (cost beyond free buying power). */
+  borrow: number;
+  /** Margin lock plus fee, charged against buying power. */
+  need: number;
+  affordable: boolean;
+  reason: string;
+}
+
+/**
+ * Margin preview for a stock order, mirroring the server sizing gate: buys
+ * must cover the initial fraction from free buying power, the rest is
+ * borrowed; shorts hold their proceeds as restricted collateral.
+ */
+export function previewSpotMargin(
+  qty: number,
+  price: number,
+  side: 'BUY' | 'SELL',
+  cash: number,
+  locked: number,
+  initialFraction: number,
+  bank: Pick<BankTerms, 'feePerShare' | 'ticketMinimum'>,
+): SpotMarginPreview {
+  const cost = qty * price;
+  const fee = Math.max(bank.ticketMinimum, bank.feePerShare * qty);
+  if (side === 'SELL') {
+    if (fee > cash - locked) {
+      return { cost, fee, borrow: 0, need: fee, affordable: false, reason: 'insufficient cash for fee' };
+    }
+    return { cost, fee, borrow: 0, need: fee, affordable: true, reason: '' };
+  }
+  const buyingPower = cash - locked;
+  const need = initialFraction * cost + fee;
+  if (need > buyingPower) {
+    return { cost, fee, borrow: Math.max(0, cost - buyingPower), need, affordable: false, reason: 'insufficient margin for stock purchase' };
+  }
+  return { cost, fee, borrow: Math.max(0, cost - buyingPower), need, affordable: true, reason: '' };
 }
 
 export interface SeriesPreview {
@@ -942,6 +1015,8 @@ export function mountTicket(
         ticketMinimum: mine.ticketMinimum,
         seriesRate: mine.seriesRate,
         seriesMinimum: mine.seriesMinimum,
+        marginRateMultiplier: mine.marginRateMultiplier ?? 1.0,
+        borrowFeeDailyRate: mine.borrowFeeDailyRate ?? 0.0,
       };
       renderPreview();
     }
@@ -980,14 +1055,32 @@ export function mountTicket(
       error.textContent = series.affordable ? '' : series.reason;
       return;
     }
-    const quote = previewQuote(quantity, price, cash, bank);
-    const left = cash - quote.total;
-    preview.textContent =
-      `${side} ${quantity} ${symbol()} @ ${price.toFixed(2)} = $${quote.cost.toFixed(0)}`
-      + ` + $${quote.fee.toFixed(2)} fee → $${left.toFixed(0)} left`;
+    const quote = previewSpotMargin(quantity, price, side, cash,
+      tradeFeed.state().account?.lockedMargin ?? 0,
+      initialMarginForPreset(round.preset), bank);
+    const spent = Math.min(quote.cost, cash - (tradeFeed.state().account?.lockedMargin ?? 0));
+    const left = cash - spent - quote.fee;
+    if (side === 'BUY' && quote.borrow > 0) {
+      const dailyRate = marginDailyRateForPreset(round.preset) * bank.marginRateMultiplier;
+      preview.textContent =
+        `${side} ${quantity} ${symbol()} @ ${price.toFixed(2)} = $${quote.cost.toFixed(0)}`
+        + ` + $${quote.fee.toFixed(2)} fee → borrows $${quote.borrow.toFixed(0)}`
+        + ` (~$${(quote.borrow * dailyRate).toFixed(2)}/day) → $${left.toFixed(0)} left`;
+    } else if (side === 'SELL') {
+      const dailyFee = quote.cost * bank.borrowFeeDailyRate;
+      preview.textContent =
+        `${side} ${quantity} ${symbol()} @ ${price.toFixed(2)} = $${quote.cost.toFixed(0)}`
+        + ` + $${quote.fee.toFixed(2)} fee → $${quote.cost.toFixed(0)} held as collateral`
+        + (dailyFee > 0 ? ` (~$${dailyFee.toFixed(2)}/day borrow)` : '')
+        + ` → $${left.toFixed(0)} left`;
+    } else {
+      preview.textContent =
+        `${side} ${quantity} ${symbol()} @ ${price.toFixed(2)} = $${quote.cost.toFixed(0)}`
+        + ` + $${quote.fee.toFixed(2)} fee → $${left.toFixed(0)} left`;
+    }
   guardOff = !quote.affordable;
   updateSend();
-    error.textContent = quote.affordable ? '' : `needs $${quote.total.toFixed(0)}, have $${cash.toFixed(0)}`;
+    error.textContent = quote.affordable ? '' : quote.reason;
   };
   const refresh = (): void => {
     renderPreview();

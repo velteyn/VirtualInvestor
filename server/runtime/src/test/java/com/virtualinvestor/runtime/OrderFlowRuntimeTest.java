@@ -31,10 +31,11 @@ class OrderFlowRuntimeTest {
         RunningRound round = continuousRound(91L);
         double fundamentalBefore = round.fundamentals().fundamental("NVDO");
 
-        // A crossing buy that takes several hundred shares.
+        // A crossing buy that takes several hundred shares (sized inside 2x
+        // margin: 300 at ~640 needs ~96k of buying power on 100k cash).
         double ask = round.engines().get("NVDO").book().bestAskPrice();
         round.enqueue(new Command.PlaceOrder(
-                "big-buy", "human", "NVDO", OrderSide.BUY, OrderType.LIMIT, 500L, ask, 0.0, 0L));
+                "big-buy", "human", "NVDO", OrderSide.BUY, OrderType.LIMIT, 300L, ask, 0.0, 0L));
         round.step(); // applies the command and records the flow
         round.step(); // applies the flow to the fundamental, bots re-quote
 

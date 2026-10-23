@@ -38,7 +38,8 @@ public final class WireMapper {
     public static WireMessage.AccountDto account(Account account) {
         return new WireMessage.AccountDto(
                 account.participantId(), account.cash(), account.realizedPnl(), account.feesPaid(),
-                account.lockedMargin());
+                account.lockedMargin(), account.debit(), account.interestAccrued(),
+                account.restrictedCollateral());
     }
 
     public static WireMessage.PositionDto position(String participantId, Position position) {

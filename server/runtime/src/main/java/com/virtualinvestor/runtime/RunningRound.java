@@ -257,8 +257,9 @@ public final class RunningRound {
             if (breaker != null) {
                 breakers.put(instrument.ticker(), breaker);
             }
-            // Equities are shortable; the index is not.
-            shortPolicies.put(instrument.ticker(), config.preset().newShortSalePolicy(!instrument.isIndex()));
+            // Equities are shortable; the index is not. Borrow flags gate crowded names.
+            shortPolicies.put(instrument.ticker(), config.preset().newShortSalePolicy(!instrument.isIndex(),
+                    universe.borrowStatus(instrument.ticker())));
         }
 
         List<NewsItem> timeline = new NewsGenerator(universe, streams, RANDOM_NEWS_TICKS, 0.30)
@@ -615,6 +616,8 @@ public final class RunningRound {
             events.addAll(margin.enforce(participant, marks, tick));
         }
 
+        events.addAll(postDueFinancing(tick, marks));
+
         events.addAll(settleDueExpiries(tick, marks));
 
         events.addAll(formBarEvents(events, tick));
@@ -781,6 +784,63 @@ public final class RunningRound {
     }
 
     /**
+     * Day-stride financing: once per quarter-session, post rate × debit on every
+     * indebted account and borrow fees on every stock short. The interest rate
+     * is the preset base scaled by the seat's bank multiplier; borrow fees are
+     * the bank's daily rate on short value, doubled for hard-to-borrow names.
+     * Pure functions of (balances, rates, tick), so replays agree.
+     */
+    private List<GameEvent> postDueFinancing(long tick, Map<String, Double> marks) {
+        long stride = Math.max(1L, sessionTicks / 4L);
+        if (tick <= 0L || tick % stride != 0L) {
+            return List.of();
+        }
+        List<GameEvent> events = new ArrayList<>();
+        double base = config.preset().marginDailyRate();
+        if (base > 0.0) {
+            for (Participant participant : participants) {
+                double rate = base * feesFor(participant.id()).marginRateMultiplier();
+                if (!(rate > 0.0)) {
+                    continue;
+                }
+                double interest = participant.account().accrueInterest(rate);
+                if (interest > 0.0) {
+                    events.add(new GameEvent.InterestPosted(participant.id(), interest,
+                            participant.account().debit(), tick));
+                }
+            }
+        }
+        events.addAll(postDueBorrowFees(tick, marks));
+        return events;
+    }
+
+    /** Capitalize borrow fees on open stock shorts, one history event per name. */
+    private List<GameEvent> postDueBorrowFees(long tick, Map<String, Double> marks) {
+        List<GameEvent> events = new ArrayList<>();
+        for (Participant participant : participants) {
+            double borrowRate = feesFor(participant.id()).borrowFeeDailyRate();
+            if (!(borrowRate > 0.0)) {
+                continue;
+            }
+            com.virtualinvestor.core.participant.Account account = participant.account();
+            for (com.virtualinvestor.core.participant.Position position : account.positions().values()) {
+                if (position.netQty() >= 0L
+                        || SeriesSymbols.isSeriesSymbol(position.ticker())) {
+                    continue;
+                }
+                double mark = marks.getOrDefault(position.ticker(), position.avgPrice());
+                double multiplier = universe.borrowStatus(position.ticker())
+                        == com.virtualinvestor.core.instrument.BorrowStatus.HARD_TO_BORROW ? 2.0 : 1.0;
+                double fee = Math.abs(position.netQty()) * mark * borrowRate * multiplier;
+                if (account.accrueBorrowFee(fee) > 0.0) {
+                    events.add(new GameEvent.BorrowFeePosted(participant.id(), position.ticker(), fee, tick));
+                }
+            }
+        }
+        return events;
+    }
+
+    /**
      * Game-master early settlement (player-accounts 3.3): close the round now at
      * current marks and publish the settlement events. No-op once settled.
      */
@@ -849,7 +909,8 @@ public final class RunningRound {
         events.add(new GameEvent.PositionUpdated(participantId, symbol, position.netQty(),
                 position.avgPrice(), position.realized(), account.lockedFor(symbol), tick));
         events.add(new GameEvent.AccountUpdated(participantId, account.cash(), account.realizedPnl(),
-                account.feesPaid(), account.lockedMargin(), tick));
+                account.feesPaid(), account.lockedMargin(), account.debit(), account.interestAccrued(),
+                account.restrictedCollateral(), tick));
     }
 
     private static List<GameEvent> rejected(Command.PlaceOrder place, String reason, long tick) {
@@ -922,6 +983,23 @@ public final class RunningRound {
                     return rejected(place, sized.reason(), tick);
                 }
             }
+            if (seriesTerms.isEmpty() && place.side() == com.virtualinvestor.core.domain.OrderSide.BUY) {
+                // Margined stock buys (margin-accounts 2.1): the buyer must cover
+                // the preset initial fraction from free buying power; the
+                // broker lends the rest at fill time.
+                double price = place.price();
+                if (!Double.isFinite(price) || price <= 0.0) {
+                    price = engines.get(place.symbol()).lastPrice();
+                }
+                com.virtualinvestor.core.participant.Account spotAccount =
+                        participant(place.participantId()).account();
+                ValidationResult equitySized = OrderValidator.checkEquitySize(place.side(),
+                        place.quantity(), price, spotAccount.buyingPower(),
+                        config.preset().initialMarginFraction());
+                if (!equitySized.valid()) {
+                    return rejected(place, equitySized.reason(), tick);
+                }
+            }
             long netPosition = participant(place.participantId()).account().position(place.symbol()).netQty();
             ValidationResult shorting = shortPolicies.get(place.symbol())
                     .check(place.side(), netPosition, place.quantity());
@@ -992,7 +1070,8 @@ public final class RunningRound {
                 position.netQty(), position.avgPrice(), position.realized(), account.lockedFor(exercise.symbol()),
                 tick));
         events.add(new GameEvent.AccountUpdated(exercise.participantId(), account.cash(),
-                account.realizedPnl(), account.feesPaid(), account.lockedMargin(), tick));
+                account.realizedPnl(), account.feesPaid(), account.lockedMargin(), account.debit(),
+                account.interestAccrued(), account.restrictedCollateral(), tick));
         return events;
     }
 

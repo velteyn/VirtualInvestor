@@ -134,7 +134,8 @@ public sealed interface GameEvent {
 
     /** A participant's cash state after a fill (cash moved and/or fees debited). */
     record AccountUpdated(String participantId, double cash, double realizedPnl, double feesPaid,
-            double lockedMargin, long tick) implements GameEvent {
+            double lockedMargin, double debit, double interestAccrued, double restrictedCollateral,
+            long tick) implements GameEvent {
     }
 
     record MarginCallIssued(String participantId, double equity, double requirement, long tick) implements GameEvent {
@@ -156,5 +157,13 @@ public sealed interface GameEvent {
     /** A net-long option position exercised early for cash at intrinsic value (or lapsed at zero). */
     record OptionExercised(String participantId, String symbol, long quantity, double settlementPrice,
             long tick) implements GameEvent {
+    }
+
+    /** One day-stride of stock-borrow fees on a short position, capitalized into debit. */
+    record BorrowFeePosted(String participantId, String symbol, double fee, long tick) implements GameEvent {
+    }
+
+    /** One day-stride of margin-loan interest posted on a debit balance. */
+    record InterestPosted(String participantId, double interest, double debit, long tick) implements GameEvent {
     }
 }

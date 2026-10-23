@@ -36,7 +36,7 @@ function mount(options: { chainFails?: boolean } = {}) {
   const tradeFeed = {
     state: () => ({
       orders: [], positions: [],
-      account: { cash: 1_000_000, realizedPnl: 0, feesPaid: 0, lockedMargin: 0 },
+      account: { cash: 1_000_000, realizedPnl: 0, feesPaid: 0, lockedMargin: 0, debit: 0, interestAccrued: 0, restrictedCollateral: 0 },
     }),
     onChange: () => () => undefined,
   } as unknown as VirtualInvestorTradeFeed;

@@ -121,7 +121,7 @@ export function mountLaunchPad(
       try {
         const banks: BankResponse[] = await client.banks();
         bank.innerHTML = banks
-          .map((entry) => `<option value="${entry.bankId}">${entry.displayName} — ${entry.feePerShare}/share, min $${entry.ticketMinimum}, deriv ${(entry.seriesRate * 100).toFixed(2)}% min $${entry.seriesMinimum}</option>`)
+          .map((entry) => `<option value="${entry.bankId}">${entry.displayName} — ${entry.feePerShare}/share, min $${entry.ticketMinimum}, deriv ${(entry.seriesRate * 100).toFixed(2)}% min $${entry.seriesMinimum}, margin ×${entry.marginRateMultiplier} borrow ${(entry.borrowFeeDailyRate * 100).toFixed(2)}%/d</option>`)
           .join('');
       } catch (cause) {
         error.textContent = friendlyError(cause, {}, 'Could not load banks — is the server running?');

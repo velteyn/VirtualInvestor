@@ -49,4 +49,25 @@ class OrderValidatorTest {
         assertFalse(OrderValidator.validate(rules, OrderSide.BUY, OrderType.MARKET, 100.0, 0).valid());
         assertFalse(OrderValidator.validate(rules, OrderSide.BUY, OrderType.MARKET, 100.0, -10).valid());
     }
+
+    @Test
+    void marginedBuyFitsInitialFraction() {
+        // 10k buying power at 50% initial covers a 20k purchase exactly.
+        assertTrue(OrderValidator.checkEquitySize(OrderSide.BUY, 200L, 100.0, 10_000.0, 0.50).valid());
+    }
+
+    @Test
+    void overLimitBuyRejectedWithMarginReason() {
+        ValidationResult result =
+                OrderValidator.checkEquitySize(OrderSide.BUY, 201L, 100.0, 10_000.0, 0.50);
+        assertFalse(result.valid());
+        assertTrue(result.reason().contains("margin"));
+    }
+
+    @Test
+    void sellsSkipInitialMargin() {
+        assertTrue(OrderValidator.checkEquitySize(OrderSide.SELL, 10_000L, 100.0, 0.0, 0.50).valid());
+        assertFalse(OrderValidator.checkEquitySize(OrderSide.BUY, 0L, 100.0, 10_000.0, 0.50).valid());
+        assertFalse(OrderValidator.checkEquitySize(OrderSide.BUY, 10L, -1.0, 10_000.0, 0.50).valid());
+    }
 }

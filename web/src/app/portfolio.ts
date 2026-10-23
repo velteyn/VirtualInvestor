@@ -139,15 +139,30 @@ export function mountPortfolio(
 
     const cash = state.account?.cash ?? 0;
     const locked = state.account?.lockedMargin ?? 0;
-    const equity = cash + value;
+    const debit = state.account?.debit ?? 0;
+    const interest = state.account?.interestAccrued ?? 0;
+    const restricted = state.account?.restrictedCollateral ?? 0;
+    let exposure = 0;
+    for (const p of state.positions) {
+      const mark = marks.get(p.symbol) ?? p.avgPrice;
+      exposure += Math.abs(p.netQty * mark);
+    }
+    const equity = cash + restricted + value - debit;
     const ret = (equity / round.startingCapital - 1) * 100;
+    const ratio = exposure > 0 ? equity / exposure : null;
+    const ratioWarn = ratio !== null && ratio < 0.3;
     head.innerHTML = `<div class="vi-pf-equity"><label>Equity</label>
       <b>$${int(equity)}</b>
       <span class="${ret >= 0 ? 'vi-up' : 'vi-down'}">${ret >= 0 ? '+' : ''}${ret.toFixed(1)}%</span></div>
       <div class="vi-pf-stat"><label>Cash</label><span>$${int(cash)}</span></div>
       <div class="vi-pf-stat"><label>Buying power</label><span>$${int(cash - locked)}</span></div>
-      <div class="vi-pf-stat"><label>Locked</label><span>$${int(locked)}</span></div>
-      <div class="vi-pf-stat"><label>Unreal</label>
+      <div class="vi-pf-stat"><label>Locked</label><span>$${int(locked)}</span></div>`
+      + (debit > 0 ? `<div class="vi-pf-stat"><label>Debit</label><span>$${int(debit)}</span></div>` : '')
+      + (interest > 0 ? `<div class="vi-pf-stat"><label>Interest</label><span>${money(interest)}</span></div>` : '')
+      + (restricted > 0 ? `<div class="vi-pf-stat"><label>Collateral</label><span>$${int(restricted)}</span></div>` : '')
+      + (ratio !== null ? `<div class="vi-pf-stat"><label>Margin</label>`
+        + `<span class="${ratioWarn ? 'vi-down' : ''}">${(ratio * 100).toFixed(0)}%${ratioWarn ? ' — call risk' : ''}</span></div>` : '')
+      + `<div class="vi-pf-stat"><label>Unreal</label>
         <span class="${unreal >= 0 ? 'vi-up' : 'vi-down'}">${money(unreal)}</span></div>
       <div class="vi-pf-stat"><label>Realized</label><span>${money(state.account?.realizedPnl ?? 0)}</span></div>
       <div class="vi-pf-stat"><label>Fees</label><span>${money(state.account?.feesPaid ?? 0)}</span></div>`;

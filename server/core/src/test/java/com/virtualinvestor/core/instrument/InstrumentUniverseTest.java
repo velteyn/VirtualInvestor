@@ -81,4 +81,25 @@ class InstrumentUniverseTest {
 
         assertEquals(first.all(), second.all());
     }
+
+    @Test
+    void borrowFlagsDefaultAndSeed() {
+        InstrumentUniverse universe = InstrumentUniverse.defaultUniverse();
+
+        assertEquals(BorrowStatus.BORROWABLE, universe.borrowStatus("NVDO"));
+        assertEquals(BorrowStatus.HARD_TO_BORROW, universe.borrowStatus("GNOM"));
+        assertEquals(BorrowStatus.UNBORROWABLE, universe.borrowStatus("VNDX"),
+                "the index is never borrowable");
+        // Series resolve through their underlying.
+        assertEquals(BorrowStatus.HARD_TO_BORROW, universe.borrowStatus("GNOM-C80-E1"));
+        assertEquals(BorrowStatus.BORROWABLE, universe.borrowStatus("NOPE"));
+    }
+
+    @Test
+    void borrowFlagsSurviveSeriesExpansion() {
+        InstrumentUniverse universe = InstrumentUniverse.withSeries(InstrumentUniverse.defaultUniverse());
+
+        assertEquals(BorrowStatus.HARD_TO_BORROW, universe.borrowStatus("GNOM"));
+        assertEquals(BorrowStatus.BORROWABLE, universe.borrowStatus("NVDO-F"));
+    }
 }

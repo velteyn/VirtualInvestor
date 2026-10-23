@@ -127,12 +127,17 @@ class LiquidityEndToEndTest {
         // land only on refresh ticks, so probe each empty tick until one rejects.
         probeReject(live, roundId, sweepSymbol);
 
-        // 4. Oversized market order walks visible levels on a ladder-shaped book:
+        // 4. Raise cash for the walk: the sweep ate most of the buying power, and
+        // under margin economics takes need real headroom (no more negative-cash
+        // fills). Selling the swept long back frees its proceeds as cash.
+        raiseCash(live, roundId, sweepSymbol);
+
+        // 5. Oversized market order walks visible levels on a ladder-shaped book:
         // size past the touch, then take it. Books reshape every tick, so re-scan
         // and retry until a take prints across levels.
         String walkOrderId = walkTheBook(live, roundId);
 
-        // 5. Markouts recorded: the walk fill resolves against later prints.
+        // 6. Markouts recorded: the walk fill resolves against later prints.
         for (int i = 0; i < 30; i++) {
             live.step();
         }
@@ -151,6 +156,22 @@ class LiquidityEndToEndTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"roundId\":\"ghost\",\"participantId\":\"" + HUMAN + "\"}"))
                 .andExpect(status().isNotFound());
+    }
+
+    /**
+     * Sell the swept long back to raise cash for the walk. Sale proceeds on a
+     * long are free cash (debit-first when levered), so the walk takes size
+     * again; the sale consumes bids while the walk needs asks, leaving the
+     * ladder shapes intact. Retries across maker refreshes until flat.
+     */
+    private void raiseCash(com.virtualinvestor.runtime.RunningRound live, String roundId, String symbol) {
+        for (long i = 0; i < 40L; i++) {
+            long net = live.participant(HUMAN).account().position(symbol).netQty();
+            if (net <= 0L) {
+                return;
+            }
+            take(live, roundId, "e2e-raise-" + i, symbol, OrderSide.SELL, net);
+        }
     }
 
     private void stepUntilContinuous(com.virtualinvestor.runtime.RunningRound live) {

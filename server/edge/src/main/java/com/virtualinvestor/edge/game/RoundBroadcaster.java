@@ -58,7 +58,8 @@ public class RoundBroadcaster implements EventPublisher {
                         position.netQty(), position.avgPrice(), position.realized(), position.locked()));
             } else if (event instanceof GameEvent.AccountUpdated account) {
                 broadcaster.broadcast(roundId, new WireMessage.AccountDto(account.participantId(), account.cash(),
-                        account.realizedPnl(), account.feesPaid(), account.lockedMargin()));
+                        account.realizedPnl(), account.feesPaid(), account.lockedMargin(), account.debit(),
+                        account.interestAccrued(), account.restrictedCollateral()));
             } else if (event instanceof GameEvent.OrderReport report) {
                 // A self-contained order frame, modelled on FIX ExecutionReport: identity plus
                 // running fill state, so the terminal can rebuild its working-order book.

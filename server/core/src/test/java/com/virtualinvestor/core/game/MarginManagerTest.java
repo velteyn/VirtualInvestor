@@ -82,4 +82,39 @@ class MarginManagerTest {
         assertEquals(40.0, trader.account().realizedPnl(), 1e-6);
         assertFalse(trader.account().positions().containsKey("NVDO-C640"));
     }
+
+    @Test
+    void marginedEquityBreachFlattensToCompliance() {
+        HumanParticipant trader = new HumanParticipant("h1", "You", 100_000.0);
+        // 2x margined long: 2000 at 100 books a 100k debit automatically.
+        trader.account().applyFill("ACME", OrderSide.BUY, 2000L, 100.0);
+        assertEquals(100_000.0, trader.account().debit(), 1e-9);
+
+        Map<String, Double> marks = Map.of("ACME", 60.0);
+        MarginManager manager = new MarginManager(0.25);
+        assertNotNull(manager.check(trader, marks), "20k equity vs 30k requirement must call");
+
+        List<GameEvent> events = manager.enforce(trader, marks, 11L);
+        assertTrue(events.stream().anyMatch(GameEvent.MarginCallIssued.class::isInstance));
+        assertTrue(trader.account().position("ACME").isFlat());
+        assertEquals(0.0, trader.account().debit(), 1e-9);
+        assertEquals(20_000.0, trader.account().cash(), 1e-9);
+        assertNull(manager.check(trader, marks), "flat book is compliant");
+    }
+
+    @Test
+    void shortEquityBreachReleasesCollateral() {
+        HumanParticipant trader = new HumanParticipant("h1", "You", 100_000.0);
+        trader.account().applyFill("ACME", OrderSide.SELL, 1000L, 100.0);
+
+        Map<String, Double> marks = Map.of("ACME", 200.0);
+        MarginManager manager = new MarginManager(0.25);
+        assertNotNull(manager.check(trader, marks), "0 equity vs 50k requirement must call");
+
+        List<GameEvent> events = manager.enforce(trader, marks, 12L);
+        assertTrue(events.stream().anyMatch(GameEvent.MarginCallIssued.class::isInstance));
+        assertTrue(trader.account().position("ACME").isFlat());
+        assertEquals(0.0, trader.account().restrictedCollateral(), 1e-9);
+        assertNull(manager.check(trader, marks), "flat book is compliant");
+    }
 }

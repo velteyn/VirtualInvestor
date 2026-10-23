@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   exercisePreview,
+  initialMarginForPreset,
   isSeriesSymbol,
+  marginDailyRateForPreset,
+  previewSpotMargin,
   seriesRiskLabel,
   ladderRows,
   lockFor,
@@ -18,7 +21,7 @@ import {
   type BankTerms,
 } from './ticket';
 
-const BANK: BankTerms = { feePerShare: 0.01, ticketMinimum: 2.0, seriesRate: 0.001, seriesMinimum: 1.0 };
+const BANK: BankTerms = { feePerShare: 0.01, ticketMinimum: 2.0, seriesRate: 0.001, seriesMinimum: 1.0, marginRateMultiplier: 1.0, borrowFeeDailyRate: 0.0 };
 
 describe('previewQuote', () => {
   it('adds cost and per-share fee', () => {
@@ -268,5 +271,44 @@ describe('transmit lock', () => {
   it('ignores foreign tokens', () => {
     const locked = lockFor('tk-1');
     expect(releaseOn(locked, 'filled', 'tk-2')).toBe(locked);
+  });
+});
+
+describe('preset margin mirrors', () => {
+  it('pins fractions and daily rates', () => {
+    expect(initialMarginForPreset('REALISTIC')).toBe(0.5);
+    expect(initialMarginForPreset('HARDCORE')).toBe(0.5);
+    expect(initialMarginForPreset('ARCADE')).toBe(0.25);
+    expect(initialMarginForPreset('unknown')).toBe(0.5);
+    expect(marginDailyRateForPreset('REALISTIC')).toBe(0.001);
+    expect(marginDailyRateForPreset(undefined)).toBe(0.001);
+  });
+});
+
+describe('previewSpotMargin', () => {
+  const FEE = { feePerShare: 0.01, ticketMinimum: 2.0 };
+
+  it('allows 2x buys and reports the loan', () => {
+    const quote = previewSpotMargin(200, 100, 'BUY', 10_100, 0, 0.5, FEE);
+    expect(quote.affordable).toBe(true);
+    expect(quote.borrow).toBe(9_900);
+  });
+
+  it('needs no loan inside cash', () => {
+    const quote = previewSpotMargin(50, 100, 'BUY', 10_000, 0, 0.5, FEE);
+    expect(quote.affordable).toBe(true);
+    expect(quote.borrow).toBe(0);
+  });
+
+  it('rejects beyond the initial fraction with the server reason', () => {
+    const quote = previewSpotMargin(201, 100, 'BUY', 10_000, 0, 0.5, FEE);
+    expect(quote.affordable).toBe(false);
+    expect(quote.reason).toContain('margin');
+  });
+
+  it('lets shorts through on fee alone', () => {
+    const quote = previewSpotMargin(100, 100, 'SELL', 10_000, 0, 0.5, FEE);
+    expect(quote.affordable).toBe(true);
+    expect(quote.borrow).toBe(0);
   });
 });

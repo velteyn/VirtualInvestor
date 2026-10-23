@@ -36,7 +36,7 @@ class WireCodecTest {
                 new TradeDto("ACME", 100.0, 50L, "BUY", 8L),
                 new OrderDto("o1", "h1", "ACME", "BUY", "LIMIT", 100L, 99.5, 0.0, "WORKING", 0L, null, 8L),
                 new PositionDto("h1", "ACME", 100L, 99.5, 12.5, 0.0),
-                new AccountDto("h1", 95_000.0, 0.0, 2.5, 1_250.0),
+                new AccountDto("h1", 95_000.0, 0.0, 2.5, 1_250.0, 5_000.0, 12.5, 0.0),
                 new NewsDto("n1", "THE_WIRE", "MACRO", null, null, "Data beats", "body", 0.01, 300L, "RUMOR", 9L),
                 new LeaderboardEntryDto(1, "rival-1", "MARK", 120_000.0, 100_000.0, 0.2),
                 new SymbolDto("ACME", "Acme Corp", "Tech", "Equity"),

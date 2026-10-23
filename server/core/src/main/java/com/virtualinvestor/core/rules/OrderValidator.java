@@ -50,6 +50,31 @@ public final class OrderValidator {
     }
 
     /**
+     * Size a stock buy against initial margin (Reg-T style): the buyer must
+     * cover {@code initialMarginFraction} of the cost from free buying power
+     * (50% initial means 2x leverage); the remainder is broker-borrowed at
+     * fill time. Sells are unrestricted here — short gates and proceeds rules
+     * live in the short-sale policy and the account.
+     */
+    public static ValidationResult checkEquitySize(
+            OrderSide side, long quantity, double price,
+            double buyingPower, double initialMarginFraction) {
+        if (quantity <= 0L) {
+            return ValidationResult.reject("quantity must be positive");
+        }
+        if (!Double.isFinite(price) || price <= 0.0) {
+            return ValidationResult.reject("price must be positive");
+        }
+        if (side == OrderSide.BUY) {
+            double required = initialMarginFraction * price * quantity;
+            if (required > buyingPower) {
+                return ValidationResult.reject("insufficient margin for stock purchase");
+            }
+        }
+        return ValidationResult.ok();
+    }
+
+    /**
      * Size a derivatives order against equity and margin: futures notional is bounded
      * by {@link #SERIES_MAX_NOTIONAL_FRACTION} of equity with locked margin fitting
      * free buying power; long options must fit buying power in premium; short options

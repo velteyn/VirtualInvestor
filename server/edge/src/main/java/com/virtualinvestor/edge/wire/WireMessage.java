@@ -115,7 +115,7 @@ public interface WireMessage {
 
     @JsonTypeName("account")
     record AccountDto(String participantId, double cash, double realizedPnl, double feesPaid,
-            double lockedMargin)
+            double lockedMargin, double debit, double interestAccrued, double restrictedCollateral)
             implements WireMessage.Payload {
     }
 
