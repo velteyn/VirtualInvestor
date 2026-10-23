@@ -52,13 +52,19 @@ class SymbolSearchTest {
         List<Instrument> chain = withSeries.chain("NVDO");
 
         assertEquals("NVDO-F", chain.get(0).ticker());
-        assertEquals(1 + 2 * (1 + 2 * 3), chain.size());
+        int legs = SeriesSymbols.EXPIRY_BELL - SeriesSymbols.EXPIRY_E1 + 1;
+        assertEquals(1 + legs * 2 * (1 + 2 * 3), chain.size());
         List<Double> callStrikes = chain.stream()
                 .filter(i -> i.ticker().contains("-C"))
                 .map(i -> SeriesSymbols.parse(i.ticker()).orElseThrow().strike())
                 .toList();
         List<Double> sorted = callStrikes.stream().sorted().toList();
         assertEquals(sorted, callStrikes);
+        // Within one strike the legs line up E1, E2, then the bell (bare symbol).
+        List<String> atmCalls = chain.stream().map(Instrument::ticker)
+                .filter(t -> t.equals("NVDO-C640") || t.equals("NVDO-C640-E1") || t.equals("NVDO-C640-E2"))
+                .toList();
+        assertEquals(List.of("NVDO-C640-E1", "NVDO-C640-E2", "NVDO-C640"), atmCalls);
     }
 
     @Test

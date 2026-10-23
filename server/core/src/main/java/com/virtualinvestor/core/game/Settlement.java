@@ -78,11 +78,37 @@ public final class Settlement {
      * contracts pay intrinsic value, out-of-the-money contracts lapse at zero.
      */
     static List<GameEvent> settleOptions(Participant participant, Map<String, Double> closingMarks, long tick) {
+        List<GameEvent> events = new ArrayList<>();
+        for (int expiry = SeriesSymbols.EXPIRY_E1; expiry <= SeriesSymbols.EXPIRY_BELL; expiry++) {
+            events.addAll(settleOptions(participant, closingMarks, tick, expiry));
+        }
+        return List.copyOf(events);
+    }
+
+    /**
+     * Cash-settle one expiry leg mid-round or at the bell: only positions in
+     * that leg close, later legs survive. Powers the intra-round E1/E2 sweeps.
+     */
+    public static List<GameEvent> settleExpiry(Collection<Participant> participants,
+            Map<String, Double> closingMarks, long tick, int expiry) {
+        if (expiry < SeriesSymbols.EXPIRY_E1 || expiry > SeriesSymbols.EXPIRY_BELL) {
+            throw new IllegalArgumentException("expiry must be E1-E3, was " + expiry);
+        }
+        List<GameEvent> events = new ArrayList<>();
+        for (Participant participant : participants) {
+            events.addAll(settleOptions(participant, closingMarks, tick, expiry));
+        }
+        return List.copyOf(events);
+    }
+
+    /** Cash-settle one expiry leg of one participant's options book. */
+    static List<GameEvent> settleOptions(Participant participant, Map<String, Double> closingMarks, long tick,
+            int expiry) {
         Account account = participant.account();
         List<GameEvent> events = new ArrayList<>();
         for (Position position : new ArrayList<>(account.positions().values())) {
             Optional<SeriesSymbols.SeriesTerms> series = SeriesSymbols.parse(position.ticker());
-            if (series.isEmpty() || !series.get().isOption()) {
+            if (series.isEmpty() || !series.get().isOption() || series.get().expiry() != expiry) {
                 continue;
             }
             double close = underlyingMark(closingMarks, series.get().underlying(), position);

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  exercisePreview,
   isSeriesSymbol,
+  seriesRiskLabel,
   ladderRows,
   lockFor,
   maxAffordable,
@@ -39,9 +41,16 @@ describe('previewQuote', () => {
 
 describe('parseSeriesSymbol', () => {
   it('round-trips futures, calls and puts', () => {
-    expect(parseSeriesSymbol('NVDO-F')).toMatchObject({ kind: 'FUTURE', underlying: 'NVDO' });
-    expect(parseSeriesSymbol('NVDO-C640')).toMatchObject({ kind: 'CALL', underlying: 'NVDO', strike: 640 });
-    expect(parseSeriesSymbol('NVDO-P640.5')).toMatchObject({ kind: 'PUT', underlying: 'NVDO', strike: 640.5 });
+    expect(parseSeriesSymbol('NVDO-F')).toMatchObject({ kind: 'FUTURE', underlying: 'NVDO', expiry: 3 });
+    expect(parseSeriesSymbol('NVDO-C640')).toMatchObject({ kind: 'CALL', underlying: 'NVDO', strike: 640, expiry: 3 });
+    expect(parseSeriesSymbol('NVDO-P640.5')).toMatchObject({ kind: 'PUT', underlying: 'NVDO', strike: 640.5, expiry: 3 });
+  });
+
+  it('parses expiry legs with bare defaulting to the bell', () => {
+    expect(parseSeriesSymbol('NVDO-C640-E1')).toMatchObject({ kind: 'CALL', strike: 640, expiry: 1 });
+    expect(parseSeriesSymbol('NVDO-P640-E2')).toMatchObject({ kind: 'PUT', strike: 640, expiry: 2 });
+    expect(parseSeriesSymbol('NVDO-C640-E3')).toMatchObject({ kind: 'CALL', strike: 640, expiry: 3 });
+    expect(parseSeriesSymbol('NVDO-C640-E4')).toBeNull();
   });
 
   it('rejects spots and garbage', () => {
@@ -147,23 +156,77 @@ describe('sizing memory and touch pricing', () => {
 });
 
 describe('ladderRows', () => {  const chain = [
-    { ticker: 'NVDO-C620', strike: 620, referencePrice: 20 },
-    { ticker: 'NVDO-C640', strike: 640, referencePrice: 5 },
-    { ticker: 'NVDO-P640', strike: 640, referencePrice: 6 },
+    { ticker: 'NVDO-C620-E1', strike: 620, referencePrice: 20, expiry: 1 },
+    { ticker: 'NVDO-C640', strike: 640, referencePrice: 5, expiry: 3 },
+    { ticker: 'NVDO-C640-E1', strike: 640, referencePrice: 2, expiry: 1 },
+    { ticker: 'NVDO-P640', strike: 640, referencePrice: 6, expiry: 3 },
   ];
 
   it('prefers live marks over references and sorts by strike', () => {
-    const rows = ladderRows(true, chain, new Map([['NVDO-C640', 8]]), 665);
-    expect(rows.map((r) => r.ticker)).toEqual(['NVDO-C620', 'NVDO-C640']);
-    expect(rows[1].premium).toBe(8);
-    expect(rows[0].premium).toBe(20);
-    expect(rows[1].itm).toBe(true);
+    const rows = ladderRows(true, chain, new Map([['NVDO-C640', 8]]), 665, 3);
+    expect(rows.map((r) => r.ticker)).toEqual(['NVDO-C640']);
+    expect(rows[0].premium).toBe(8);
+    expect(rows[0].itm).toBe(true);
+    expect(rows[0].breakeven).toBe(648);
+    expect(rows[0].bid).toBeNull();
+  });
+
+  it('filters by expiry leg', () => {
+    const rows = ladderRows(true, chain, new Map(), 665, 1);
+    expect(rows.map((r) => r.ticker)).toEqual(['NVDO-C620-E1', 'NVDO-C640-E1']);
+    expect(rows[1].breakeven).toBe(642);
+  });
+
+  it('reads bid/ask from the touch and computes put breakeven', () => {
+    const rows = ladderRows(false, chain,
+      new Map(), 600, 3, new Map([['NVDO-P640', { bid: 5.5, ask: 6.5 }]]));
+    expect(rows.length).toBe(1);
+    expect(rows[0].bid).toBe(5.5);
+    expect(rows[0].ask).toBe(6.5);
+    expect(rows[0].breakeven).toBe(634);
+    expect(rows[0].itm).toBe(true);
   });
 
   it('marks OTM rows and handles missing underlying marks', () => {
-    const rows = ladderRows(false, chain, new Map(), NaN);
+    const rows = ladderRows(false, chain, new Map(), NaN, 3);
     expect(rows.length).toBe(1);
     expect(rows[0].itm).toBe(false);
+  });
+});
+
+describe('exercisePreview', () => {
+  it('prices ITM exercise for calls and puts', () => {
+    expect(exercisePreview(parseSeriesSymbol('NVDO-C640-E1')!, 652, 5))
+      .toEqual({ intrinsic: 12, credit: 60 });
+    expect(exercisePreview(parseSeriesSymbol('NVDO-P640')!, 630, 2))
+      .toEqual({ intrinsic: 10, credit: 20 });
+  });
+
+  it('pays zero for OTM exercise', () => {
+    expect(exercisePreview(parseSeriesSymbol('NVDO-C640')!, 600, 5))
+      .toEqual({ intrinsic: 0, credit: 0 });
+  });
+
+  it('rejects non-options, bad marks and flat books', () => {
+    expect(exercisePreview(parseSeriesSymbol('NVDO-F')!, 652, 5)).toBeNull();
+    expect(exercisePreview(null, 652, 5)).toBeNull();
+    expect(exercisePreview(parseSeriesSymbol('NVDO-C640')!, NaN, 5)).toBeNull();
+    expect(exercisePreview(parseSeriesSymbol('NVDO-C640')!, 652, 0)).toBeNull();
+    expect(exercisePreview(parseSeriesSymbol('NVDO-C640')!, 652, -3)).toBeNull();
+  });
+});
+
+describe('seriesRiskLabel', () => {
+  it('caps long-option loss at premium plus fee', () => {
+    expect(seriesRiskLabel('BUY', 'CALL', 60, 2, 0)).toBe('max loss $62.00');
+  });
+
+  it('locks margin for futures', () => {
+    expect(seriesRiskLabel('BUY', 'FUTURE', 6400, 6.4, 1280)).toBe('margin $1280 locked');
+  });
+
+  it('warns shorts that losses are uncapped', () => {
+    expect(seriesRiskLabel('SELL', 'PUT', 65, 2, 3200)).toBe('margin $3200 locked — losses uncapped');
   });
 });
 

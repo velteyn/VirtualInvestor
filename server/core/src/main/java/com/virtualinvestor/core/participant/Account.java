@@ -116,6 +116,32 @@ public final class Account {
     }
 
     /**
+     * Exercise a net-long option position for cash at the current mark: long calls
+     * receive {@code max(mark - strike, 0)} per contract, long puts receive
+     * {@code max(strike - mark, 0)}. The position closes and settlement P&L folds
+     * into realized P&L — the same economics as expiry settlement, on demand.
+     * Exercising an OTM position closes it for zero. Returns the credit paid.
+     */
+    public double exerciseOption(String ticker, double mark) {
+        SeriesSymbols.SeriesTerms terms = SeriesSymbols.parse(ticker)
+                .filter(SeriesSymbols.SeriesTerms::isOption)
+                .orElseThrow(() -> new IllegalArgumentException("not an option series: " + ticker));
+        if (!Double.isFinite(mark) || mark <= 0.0) {
+            throw new IllegalArgumentException("mark must be a positive finite price, was " + mark);
+        }
+        Position current = position(ticker);
+        if (current.netQty() <= 0L) {
+            throw new IllegalArgumentException("no net-long position to exercise: " + ticker);
+        }
+        double intrinsic = terms.kind() == SeriesSymbols.SeriesKind.CALL
+                ? Math.max(mark - terms.strike(), 0.0)
+                : Math.max(terms.strike() - mark, 0.0);
+        long quantity = current.netQty();
+        applyOptionFill(ticker, OrderSide.SELL, quantity, intrinsic);
+        return quantity * intrinsic;
+    }
+
+    /**
      * Apply a futures fill: no notional cash changes hands. Opening (or adding) locks
      * {@code marginPerContract} per contract; reducing releases locked margin
      * proportionally; flipping releases the old lock and locks the new side.

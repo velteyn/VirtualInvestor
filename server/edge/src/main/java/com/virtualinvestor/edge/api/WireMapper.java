@@ -81,6 +81,12 @@ public final class WireMapper {
                     tokenOr(cancel.clientToken(), cancel.orderId(), tick, "cancel"),
                     cancel.orderId(), tick);
         }
+        if (payload instanceof WireMessage.ExerciseOptionCommand exercise) {
+            return new Command.ExerciseOption(
+                    tokenOr(exercise.clientToken(), participantId + "-exercise-" + exercise.symbol(), tick,
+                            "exercise"),
+                    participantId, exercise.symbol(), tick);
+        }
         throw new IllegalArgumentException("not an order command: " + payload.getClass().getSimpleName());
     }
 

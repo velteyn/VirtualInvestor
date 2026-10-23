@@ -31,5 +31,10 @@ class GameEventCodecTest {
 
         GameEvent option = new GameEvent.OptionSettled("h1", "NVDO-C640", 5L, 10.0, 60L);
         assertEquals(option, GameEventCodec.decode(GameEventCodec.typeOf(option), GameEventCodec.encode(option)));
+
+        GameEvent exercised = new GameEvent.OptionExercised("h1", "NVDO-C640-E1", 5L, 12.0, 61L);
+        assertEquals("OptionExercised", GameEventCodec.typeOf(exercised));
+        assertEquals(exercised,
+                GameEventCodec.decode(GameEventCodec.typeOf(exercised), GameEventCodec.encode(exercised)));
     }
 }

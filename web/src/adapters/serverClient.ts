@@ -332,6 +332,18 @@ export class ServerClient {
     this.send({ type: 'cancelOrder', clientToken: `cancel-${orderId}-${Date.now()}`, orderId });
   }
 
+  /**
+   * Exercise a net-long option position for cash at intrinsic value. The server
+   * reports rejection as an order report against the client token; success
+   * arrives as position/account frames (no order report follows).
+   */
+  exerciseOption(roundId: string, participantId: string, symbol: string, clientToken: string): void {
+    this.joinRound(roundId, participantId, this.loginToken);
+    // eslint-disable-next-line no-console
+    console.info(`[vi] send exerciseOption ${clientToken} ${symbol}`);
+    this.send({ type: 'exerciseOption', clientToken, symbol });
+  }
+
   private send(payload: WirePayload): void {
     this.connect();
     if (this.socket !== null && this.socket.readyState === WebSocket.OPEN) {

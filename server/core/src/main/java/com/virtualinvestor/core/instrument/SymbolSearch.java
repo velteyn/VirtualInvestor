@@ -41,8 +41,8 @@ public final class SymbolSearch {
 
     /**
      * The listed derivative chain for one underlying: its future first, then calls by
-     * ascending strike, then puts by ascending strike. Empty when the underlying is
-     * unknown or has no listed series.
+     * ascending strike (E1, E2, bell within a strike), then puts the same way.
+     * Empty when the underlying is unknown or has no listed series.
      */
     public List<Instrument> chain(String underlyingTicker) {
         if (underlyingTicker == null || underlyingTicker.isBlank()) {
@@ -62,10 +62,14 @@ public final class SymbolSearch {
                 case PUT -> puts.add(instrument);
             }
         }
-        calls.sort(Comparator.comparingDouble(instrument ->
-                SeriesSymbols.parse(instrument.ticker()).orElseThrow().strike()));
-        puts.sort(Comparator.comparingDouble(instrument ->
-                SeriesSymbols.parse(instrument.ticker()).orElseThrow().strike()));
+        calls.sort(Comparator.comparingDouble(
+                        (Instrument instrument) -> SeriesSymbols.parse(instrument.ticker()).orElseThrow().strike())
+                .thenComparingInt(instrument ->
+                        SeriesSymbols.parse(instrument.ticker()).orElseThrow().expiry()));
+        puts.sort(Comparator.comparingDouble(
+                        (Instrument instrument) -> SeriesSymbols.parse(instrument.ticker()).orElseThrow().strike())
+                .thenComparingInt(instrument ->
+                        SeriesSymbols.parse(instrument.ticker()).orElseThrow().expiry()));
         List<Instrument> chain = new ArrayList<>(futures.size() + calls.size() + puts.size());
         chain.addAll(futures);
         chain.addAll(calls);

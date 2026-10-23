@@ -17,6 +17,19 @@ These are enforced for every order regardless of preset:
 
 Rejections carry an explicit reason string.
 
+## Series symbols and expiries
+
+Derivative series name their underlying outright so halts, margining, and
+settlement resolve without a side catalog:
+
+- Futures: `NVDO-F` (single series per underlying, settles at the bell).
+- Options: `NVDO-C640` (call, strike 640), `NVDO-P640.5` (put, strike 640.5),
+  with an optional expiry leg — `NVDO-C640-E1` (first third of the round),
+  `NVDO-C640-E2` (second third). No suffix means the bell expiry (`-E3`):
+  `NVDO-C640` and `NVDO-C640-E3` are the same series.
+- Each round lists three expiries per underlying at the same ATM ±3 grid;
+  each expiry cash-settles at its own tick (ITM pays intrinsic, OTM lapses).
+
 ## Preset-toggled rules
 
 | Rule | ARCADE | REALISTIC (default) | HARDCORE |

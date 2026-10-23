@@ -152,4 +152,9 @@ public sealed interface GameEvent {
     record OptionSettled(String participantId, String symbol, long quantity, double settlementPrice,
             long tick) implements GameEvent {
     }
+
+    /** A net-long option position exercised early for cash at intrinsic value (or lapsed at zero). */
+    record OptionExercised(String participantId, String symbol, long quantity, double settlementPrice,
+            long tick) implements GameEvent {
+    }
 }

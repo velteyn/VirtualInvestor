@@ -28,10 +28,34 @@ class SeriesSymbolsTest {
         assertEquals(SeriesKind.CALL, call.kind());
         assertEquals("NVDO", call.underlying());
         assertEquals(640.0, call.strike());
+        assertEquals(SeriesSymbols.EXPIRY_BELL, call.expiry());
+        assertTrue(call.isBellExpiry());
 
         SeriesTerms put = SeriesSymbols.parse("NVDO-P640.5").orElseThrow();
         assertEquals(SeriesKind.PUT, put.kind());
         assertEquals(640.5, put.strike());
+    }
+
+    @Test
+    void expirySuffixedSymbolsRoundTrip() {
+        assertEquals("NVDO-C640-E1", SeriesSymbols.callSymbol("NVDO", 640.0, 1));
+        assertEquals("NVDO-P640-E2", SeriesSymbols.putSymbol("NVDO", 640.0, 2));
+        assertEquals("NVDO-C640", SeriesSymbols.callSymbol("NVDO", 640.0, 3));
+
+        SeriesTerms e1 = SeriesSymbols.parse("NVDO-C640-E1").orElseThrow();
+        assertEquals(SeriesKind.CALL, e1.kind());
+        assertEquals(1, e1.expiry());
+
+        SeriesTerms e2 = SeriesSymbols.parse("NVDO-P640.5-E2").orElseThrow();
+        assertEquals(SeriesKind.PUT, e2.kind());
+        assertEquals(2, e2.expiry());
+
+        SeriesTerms bell = SeriesSymbols.parse("NVDO-C640-E3").orElseThrow();
+        assertTrue(bell.isBellExpiry());
+
+        assertTrue(SeriesSymbols.parse("NVDO-C640-E4").isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> SeriesSymbols.callSymbol("NVDO", 640.0, 0));
+        assertThrows(IllegalArgumentException.class, () -> SeriesSymbols.putSymbol("NVDO", 640.0, 4));
     }
 
     @Test

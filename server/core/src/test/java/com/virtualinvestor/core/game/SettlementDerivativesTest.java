@@ -44,4 +44,25 @@ class SettlementDerivativesTest {
         assertEquals(101_300.0, trader.account().equity(closing), 1e-6);
         assertEquals(1, result.standings().size());
     }
+
+    @Test
+    void midRoundExpirySettlesOnlyItsLeg() {
+        HumanParticipant trader = new HumanParticipant("h1", "You", 100_000.0);
+        trader.account().applyOptionFill("NVDO-C640-E1", OrderSide.BUY, 5L, 12.0);
+        trader.account().applyOptionFill("NVDO-P640-E1", OrderSide.SELL, 5L, 12.0);
+        trader.account().applyOptionFill("NVDO-C640", OrderSide.BUY, 5L, 12.0);
+
+        Map<String, Double> marks = Map.of("NVDO", 660.0);
+        List<GameEvent> events = Settlement.settleExpiry(List.of(trader), marks, 100L, 1);
+
+        // E1 call ITM at 20, E1 put OTM lapses; the bell call survives.
+        assertTrue(events.stream().anyMatch(e -> e instanceof GameEvent.OptionSettled settled
+                && settled.symbol().equals("NVDO-C640-E1")
+                && settled.settlementPrice() == 20.0));
+        assertTrue(events.stream().anyMatch(e -> e instanceof GameEvent.OptionSettled settled
+                && settled.symbol().equals("NVDO-P640-E1")
+                && settled.settlementPrice() == 0.0));
+        assertEquals(1, trader.account().positions().size());
+        assertTrue(trader.account().positions().containsKey("NVDO-C640"));
+    }
 }

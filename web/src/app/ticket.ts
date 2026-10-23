@@ -99,9 +99,11 @@ export interface SeriesMeta {
   underlying: string;
   strike: number;
   initialMarginFraction: number;
+  /** Expiry leg 1-3 (3 = the bell); bare symbols parse as 3. */
+  expiry: number;
 }
 
-const SERIES_PATTERN = /^([A-Z0-9]+)-(F|C(\d+(?:\.\d+)?)|P(\d+(?:\.\d+)?))$/;
+const SERIES_PATTERN = /^([A-Z0-9]+)-(F|C(\d+(?:\.\d+)?)|P(\d+(?:\.\d+)?))(?:-E([123]))?$/;
 
 export function parseSeriesSymbol(symbol: string, initialMarginFraction = 0.2): SeriesMeta | null {
   const match = SERIES_PATTERN.exec(symbol);
@@ -110,14 +112,15 @@ export function parseSeriesSymbol(symbol: string, initialMarginFraction = 0.2): 
   }
   const underlying = match[1];
   const leg = match[2];
+  const expiry = match[5] === undefined ? 3 : Number(match[5]);
   if (leg === 'F') {
-    return { kind: 'FUTURE', underlying, strike: NaN, initialMarginFraction };
+    return { kind: 'FUTURE', underlying, strike: NaN, initialMarginFraction, expiry };
   }
   const strike = Number(leg.startsWith('C') ? match[3] : match[4]);
   if (!Number.isFinite(strike) || strike <= 0) {
     return null;
   }
-  return { kind: leg.startsWith('C') ? 'CALL' : 'PUT', underlying, strike, initialMarginFraction };
+  return { kind: leg.startsWith('C') ? 'CALL' : 'PUT', underlying, strike, initialMarginFraction, expiry };
 }
 
 export function isSeriesSymbol(symbol: string): boolean {
@@ -181,28 +184,102 @@ export function previewSeries(
   return { notional: premium, fee, lock, need: lock + fee, affordable: true, reason: '' };
 }
 
+/** Intrinsic payout of exercising a long option now, per contract and total. */
+export interface ExercisePreview {
+  intrinsic: number;
+  credit: number;
+}
+
+/**
+ * Preview of cash exercising a net-long option at the underlying's current
+ * mark. Null when there is nothing exercisable (no option, no long, no mark).
+ */
+export function exercisePreview(
+  meta: SeriesMeta | null,
+  underlyingMark: number,
+  qty: number,
+): ExercisePreview | null {
+  if (meta === null || (meta.kind !== 'CALL' && meta.kind !== 'PUT')) {
+    return null;
+  }
+  if (!Number.isFinite(underlyingMark) || underlyingMark <= 0 || !Number.isFinite(qty) || qty <= 0) {
+    return null;
+  }
+  const intrinsic = meta.kind === 'CALL'
+    ? Math.max(underlyingMark - meta.strike, 0)
+    : Math.max(meta.strike - underlyingMark, 0);
+  return { intrinsic, credit: intrinsic * Math.floor(qty) };
+}
+
+/**
+ * Risk tail for the ticket preview: max loss for long options (premium + fee),
+ * locked margin for futures and short options — with the uncapped-loss warning
+ * shorts must see before transmitting.
+ */
+export function seriesRiskLabel(
+  side: 'BUY' | 'SELL',
+  kind: SeriesKind,
+  notional: number,
+  fee: number,
+  lock: number,
+): string {
+  if (kind === 'FUTURE') {
+    return `margin $${lock.toFixed(0)} locked`;
+  }
+  if (side === 'BUY') {
+    return `max loss $${(notional + fee).toFixed(2)}`;
+  }
+  return `margin $${lock.toFixed(0)} locked — losses uncapped`;
+}
+
 /** One strike-ladder row: live mark premium when printed, else the listed reference. */
 export interface LadderRow {
   ticker: string;
   strike: number;
   premium: number;
   itm: boolean;
+  /** Bid/ask from the touch when the series book has depth; null when dark. */
+  bid: number | null;
+  ask: number | null;
+  /** Strike ± premium: the underlying price where the contract breaks even. */
+  breakeven: number;
+}
+
+export interface ChainEntry {
+  ticker: string;
+  strike: number;
+  referencePrice: number;
+  expiry: number;
 }
 
 export function ladderRows(
   calls: boolean,
-  chain: Array<{ ticker: string; strike: number; referencePrice: number }>,
+  chain: ChainEntry[],
   marks: Map<string, number>,
   underlyingMark: number,
+  expiry = 3,
+  touches: Map<string, { bid: number; ask: number }> = new Map(),
 ): LadderRow[] {
   return chain
-    .filter((entry) => (calls ? entry.ticker.includes('-C') : entry.ticker.includes('-P')))
+    .filter((entry) => (calls ? entry.ticker.includes('-C') : entry.ticker.includes('-P'))
+      && entry.expiry === expiry)
     .map((entry) => {
       const premium = marks.get(entry.ticker) ?? entry.referencePrice;
       const intrinsic = calls
         ? Math.max(underlyingMark - entry.strike, 0)
         : Math.max(entry.strike - underlyingMark, 0);
-      return { ticker: entry.ticker, strike: entry.strike, premium, itm: intrinsic > 0 };
+      const touch = touches.get(entry.ticker);
+      const bid = touch !== undefined && Number.isFinite(touch.bid) && touch.bid > 0 ? touch.bid : null;
+      const ask = touch !== undefined && Number.isFinite(touch.ask) && touch.ask > 0 ? touch.ask : null;
+      return {
+        ticker: entry.ticker,
+        strike: entry.strike,
+        premium,
+        itm: intrinsic > 0,
+        bid,
+        ask,
+        breakeven: calls ? entry.strike + premium : entry.strike - premium,
+      };
     })
     .sort((a, b) => a.strike - b.strike);
 }
@@ -303,14 +380,18 @@ export function mountTicket(
       marks.set(String(payload.symbol), Number(payload.price));
       renderPreview();
       renderLadder();
-    } else if (payload.type === 'depth' && payload.symbol === symbol()) {
+    } else if (payload.type === 'depth') {
+      // Track the touch for every symbol, not just the selected one: the
+      // options ladder reads bid/ask per series from this map.
       const bids = payload.bids as Array<{ price: number }> | undefined;
       const asks = payload.asks as Array<{ price: number }> | undefined;
-      touch.set(symbol(), {
+      touch.set(String(payload.symbol), {
         bid: bids !== undefined && bids.length > 0 ? Number(bids[0].price) : NaN,
         ask: asks !== undefined && asks.length > 0 ? Number(asks[0].price) : NaN,
       });
-      followTouch();
+      if (payload.symbol === symbol()) {
+        followTouch();
+      }
     }
   });
 
@@ -353,7 +434,16 @@ export function mountTicket(
       <button data-leg="CALL" class="vi-active" aria-pressed="true">Call</button>
       <button data-leg="PUT" aria-pressed="false">Put</button>
     </div>
+    <div id="vi-tk-expiry" class="vi-ticket-side" hidden>
+      <button data-expiry="1" aria-pressed="false">Soon</button>
+      <button data-expiry="2" aria-pressed="false">Mid</button>
+      <button data-expiry="3" class="vi-active" aria-pressed="true">Bell</button>
+    </div>
     <div id="vi-tk-ladder" class="vi-tk-ladder" hidden></div>
+    <div id="vi-tk-exercise" hidden>
+      <div id="vi-tk-ex-preview" class="vi-sub"></div>
+      <button id="vi-tk-exercise-btn">Exercise</button>
+    </div>
     <div class="vi-ticket-side">
       <button data-side="BUY" class="vi-active vi-buy">Buy</button>
       <button data-side="SELL" class="vi-sell">Sell</button>
@@ -428,10 +518,17 @@ export function mountTicket(
   const seriesRow = section.querySelector<HTMLElement>('[data-series-row]')!;
   const futureLine = section.querySelector<HTMLDivElement>('#vi-tk-futureline')!;
   const ladder = section.querySelector<HTMLDivElement>('#vi-tk-ladder')!;
+  const exerciseBox = section.querySelector<HTMLDivElement>('#vi-tk-exercise')!;
+  const exercisePreviewEl = section.querySelector<HTMLDivElement>('#vi-tk-ex-preview')!;
+  const exerciseBtn = section.querySelector<HTMLButtonElement>('#vi-tk-exercise-btn')!;
+  /** Ticker armed for the two-step exercise confirm; '' means safe. */
+  let exerciseArmed = '';
   let mode: TicketMode = 'SHARES';
   let leg: 'CALL' | 'PUT' = 'CALL';
+  /** Expiry leg for the options ladder (1 soon, 2 mid, 3 bell — the default). */
+  let expiry: 1 | 2 | 3 = 3;
   let ladderPick = '';
-  let chainList: Array<{ ticker: string; strike: number; referencePrice: number }> = [];
+  let chainList: ChainEntry[] = [];
   const symbol = (): string => {
     if (mode === 'FUTURES') {
       return `${underlying()}-F`;
@@ -496,9 +593,9 @@ export function mountTicket(
           const meta = parseSeriesSymbol(m.ticker);
           return meta === null || (meta.kind !== 'CALL' && meta.kind !== 'PUT')
             ? null
-            : { ticker: m.ticker, strike: meta.strike, referencePrice: m.referencePrice };
+            : { ticker: m.ticker, strike: meta.strike, referencePrice: m.referencePrice, expiry: meta.expiry };
         })
-        .filter((entry): entry is { ticker: string; strike: number; referencePrice: number } => entry !== null);
+        .filter((entry): entry is ChainEntry => entry !== null);
       const opt = (m: { ticker: string }): string => {
         const ref = chainRefs.get(m.ticker);
         const hint = ref !== undefined && kindOf(m.ticker) !== 'FUTURE' ? ` (~$${ref.toFixed(2)})` : '';
@@ -523,6 +620,8 @@ export function mountTicket(
     });
   };
   const legRow = section.querySelector<HTMLDivElement>('#vi-tk-leg')!;
+  const expiryRow = section.querySelector<HTMLDivElement>('#vi-tk-expiry')!;
+  const expiryButtons = [...section.querySelectorAll<HTMLButtonElement>('[data-expiry]')];
   /** Seed marks/touch from the last history close when no live print exists
     * yet, so the ticket has prices from the first second (join-price-seed).
     * Seed-only: live prints and depth always win. Touch seeds as last close
@@ -556,7 +655,7 @@ export function mountTicket(
       return;
     }
     const umark = marks.get(underlying()) ?? NaN;
-    const rows = ladderRows(leg === 'CALL', chainList, marks, umark);
+    const rows = ladderRows(leg === 'CALL', chainList, marks, umark, expiry, touch);
     if (pendingSeries !== '' && rows.some((row) => row.ticker === pendingSeries)) {
       ladderPick = pendingSeries;
       pendingSeries = '';
@@ -572,9 +671,13 @@ export function mountTicket(
     ladder.innerHTML = rows.map((row) => {
       const active = row.ticker === ladderPick ? 'vi-active' : '';
       const safe = escape(row.ticker);
+      const quote = row.bid !== null && row.ask !== null
+        ? ` ${row.bid.toFixed(2)}×${row.ask.toFixed(2)}`
+        : '';
       return `<button data-strike="${safe}" class="${active}">${row.strike}`
-        + ` @ ${row.premium.toFixed(2)}${row.itm ? ' ITM' : ''}</button>`;
+        + ` @ ${row.premium.toFixed(2)}${quote} BE ${row.breakeven.toFixed(2)}${row.itm ? ' ITM' : ''}</button>`;
     }).join('') || '<span class="vi-empty">No strikes listed</span>';
+    renderExercise();
   };
   ladder.addEventListener('click', (event: Event) => {
     const target = event.target as HTMLElement;
@@ -583,6 +686,7 @@ export function mountTicket(
       return;
     }
     ladderPick = ticker;
+    exerciseArmed = '';
     refreshQty();
     const ref = chainRefs.get(ticker);
     if (ref !== undefined && Number.isFinite(ref) && ref > 0) {
@@ -591,6 +695,54 @@ export function mountTicket(
     }
     renderLadder();
     renderPreview();
+  });
+  /** Exercise panel: visible only for a net-long ladder pick, two-step confirm. */
+  const renderExercise = (): void => {
+    if (mode !== 'OPTIONS' || ladderPick === '') {
+      exerciseBox.hidden = true;
+      exerciseArmed = '';
+      return;
+    }
+    const meta = seriesMeta();
+    const umark = marks.get(underlying()) ?? NaN;
+    const position = tradeFeed.state().positions.find((p) => p.symbol === ladderPick);
+    const qty = position === undefined ? 0 : position.netQty;
+    const preview = exercisePreview(meta, umark, qty);
+    if (preview === null) {
+      exerciseBox.hidden = true;
+      exerciseArmed = '';
+      return;
+    }
+    exerciseBox.hidden = false;
+    if (exerciseArmed === ladderPick) {
+      exerciseBtn.textContent = 'Confirm';
+      exercisePreviewEl.textContent =
+        `Confirm exercise ${qty} × ${ladderPick} for $${preview.credit.toFixed(2)}?`;
+    } else {
+      exerciseArmed = '';
+      exerciseBtn.textContent = 'Exercise';
+      exercisePreviewEl.textContent =
+        `Exercise ${qty} × ${ladderPick} → $${preview.credit.toFixed(2)}`
+        + ` ($${preview.intrinsic.toFixed(2)} each)`;
+    }
+  };
+  exerciseBtn.addEventListener('click', () => {
+    if (ladderPick === '') {
+      return;
+    }
+    if (exerciseArmed !== ladderPick) {
+      exerciseArmed = ladderPick;
+      renderExercise();
+      return;
+    }
+    exerciseArmed = '';
+    const token = `ex-${Date.now().toString(36)}-${++ticketCounter}`;
+    // Rejections surface through the shared order-report path; success
+    // arrives as position frames (no terminal report), so bound the entry.
+    ownOrders.add(token);
+    window.setTimeout(() => ownOrders.delete(token), 30000);
+    client.exerciseOption(round.roundId, participant, ladderPick, token);
+    renderExercise();
   });
   const updateFutureline = (): void => {
     if (mode !== 'FUTURES') {
@@ -606,6 +758,7 @@ export function mountTicket(
     seriesRow.hidden = next !== 'SHARES';
     futureLine.hidden = next !== 'FUTURES';
     legRow.hidden = next !== 'OPTIONS';
+    expiryRow.hidden = next !== 'OPTIONS';
     ladder.hidden = next !== 'OPTIONS';
     limitDirty = false;
     stopDirty = false;
@@ -627,6 +780,21 @@ export function mountTicket(
   legButtons.forEach((button) => button.addEventListener('click', () => {
     leg = (button.getAttribute('data-leg') ?? 'CALL') as 'CALL' | 'PUT';
     legButtons.forEach((b) => {
+      const on = b === button;
+      b.classList.toggle('vi-active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    ladderPick = '';
+    renderLadder();
+    renderPreview();
+  }));
+  expiryButtons.forEach((button) => button.addEventListener('click', () => {
+    const picked = Number(button.getAttribute('data-expiry'));
+    if (picked !== 1 && picked !== 2 && picked !== 3) {
+      return;
+    }
+    expiry = picked;
+    expiryButtons.forEach((b) => {
       const on = b === button;
       b.classList.toggle('vi-active', on);
       b.setAttribute('aria-pressed', String(on));
@@ -803,10 +971,10 @@ export function mountTicket(
       const { equity, buyingPower } = funds();
       const series = previewSeries(quantity, price, side, meta, bank, equity, buyingPower);
       const left = buyingPower - series.need;
-      const kindLabel = meta.kind === 'FUTURE' ? 'margin' : side === 'BUY' ? 'premium' : 'margin';
       preview.textContent =
         `${side} ${quantity} ${symbol()} @ ${price.toFixed(2)} = $${series.notional.toFixed(0)}`
-        + ` + $${series.fee.toFixed(2)} fee + $${series.lock.toFixed(0)} ${kindLabel} → $${left.toFixed(0)} left`;
+        + ` + $${series.fee.toFixed(2)} fee + $${series.lock.toFixed(0)} margin`
+        + ` → $${left.toFixed(0)} left · ${seriesRiskLabel(side, meta.kind, series.notional, series.fee, series.lock)}`;
       guardOff = !series.affordable;
       updateSend();
       error.textContent = series.affordable ? '' : series.reason;
@@ -823,6 +991,7 @@ export function mountTicket(
   };
   const refresh = (): void => {
     renderPreview();
+    renderExercise();
   };
   [qty, limit, stop].forEach((field) => field.addEventListener('input', refresh));
   const unsubFeed = tradeFeed.onChange(refresh);
@@ -1003,6 +1172,9 @@ export function mountTicket(
               leg = meta.kind === 'PUT' ? 'PUT' : 'CALL';
               legButtons.forEach((b) => b.classList.toggle('vi-active',
                 b.getAttribute('data-leg') === leg));
+              expiry = meta.expiry === 1 ? 1 : meta.expiry === 2 ? 2 : 3;
+              expiryButtons.forEach((b) => b.classList.toggle('vi-active',
+                Number(b.getAttribute('data-expiry')) === expiry));
               ladderPick = order.symbol;
               setMode('OPTIONS');
             }
