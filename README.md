@@ -122,6 +122,27 @@ services restart automatically after a Docker daemon restart
 4. Late joiners are refused once the clock runs; unstarted rooms expire after
    30 minutes.
 
+## Player manual
+
+The game ships a complete online manual: click **Manual** on the login page
+or in the lobby header and it opens in a separate browser tab (the live
+game is untouched). Served at `/manual.html` next to the terminal.
+
+- **Getting started** — register, bank choice, approval, login, lobby, rooms.
+- **Trading basics** — market/limit/stop/stop-limit orders, ticket, buying
+  power, fills, closing positions.
+- **Stocks** — long vs short, borrow flags, restricted proceeds.
+- **Futures** — `XXX-F`, 20% locked margin, mark-to-market, bell settle.
+- **Options** — calls/puts, ATM ± 3 strikes, E1/E2/bell expiries
+  (`-E1`/`-E2`, bare = bell), premium, breakeven, exercise, per-expiry
+  settle.
+- **Margin and leverage** — 50% initial / 25% maintenance, debit interest,
+  calls, riskiest-first liquidation, borrow fees.
+- **The market around you** — books, makers, rivals, news, halts,
+  determinism.
+- **Costs and settlement** — fees, realized P&L, bell flattening.
+- **Glossary and FAQ**.
+
 ## LAN party
 
 LAN players connect freely — no accounts, tunnels, or per-machine setup beyond

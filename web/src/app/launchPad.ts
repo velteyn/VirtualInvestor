@@ -20,6 +20,7 @@ export function mountLaunchPad(
     <div class="vi-launch">
       <h1 class="vi-brand">Virtual Inve$tor<span class="vi-tm">tm</span></h1>
       <p class="vi-sub">Log in to trade the market against five rivals.</p>
+      <p class="vi-sub"><a id="vi-manual" href="manual.html" target="_blank" rel="noopener">Manual — how to play</a></p>
       <div class="vi-auth">
         <label>Player <input id="vi-user" autocomplete="username" /></label>
         <label>Password <input id="vi-pass" type="password" autocomplete="current-password" /></label>

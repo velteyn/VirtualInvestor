@@ -3,8 +3,10 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   build: {
     rollupOptions: {
-      // Second entry: the game-master backyard, served at /admin.html.
-      input: { main: 'index.html', admin: 'admin.html' },
+      // Extra entries: the game-master backyard (/admin.html) and the
+      // player manual (/manual.html). Both stay free of the terminal
+      // bundle (no charting library) by importing only styles + content.
+      input: { main: 'index.html', admin: 'admin.html', manual: 'manual.html' },
     },
   },
   server: {
