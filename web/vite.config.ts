@@ -3,8 +3,10 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   build: {
     rollupOptions: {
-      // Second entry: the game-master backyard, served at /admin.html.
-      input: { main: 'index.html', admin: 'admin.html' },
+      // Extra entries: the game-master backyard (/admin.html) and the
+      // player manual (/manual.html). Both stay free of the terminal
+      // bundle (no charting library) by importing only styles + content.
+      input: { main: 'index.html', admin: 'admin.html', manual: 'manual.html' },
     },
   },
   server: {
@@ -13,7 +15,7 @@ export default defineConfig({
     // the Tailnet names explicitly, or Vite answers 403 "Blocked request".
     host: '0.0.0.0',
     port: 5173,
-    allowedHosts: ['mastermind3.tailf64712.ts.net', '100.108.50.9', '192.168.1.145'],
+    allowedHosts: ['mastermind3.tailf64712.ts.net', '100.108.50.9', '192.168.1.140', '192.168.1.145'],
     proxy: {
       '/api': { target: 'http://localhost:8080', changeOrigin: true },
       '/ws': { target: 'ws://localhost:8080', ws: true },

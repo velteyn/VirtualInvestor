@@ -20,6 +20,7 @@ export function mountLaunchPad(
     <div class="vi-launch">
       <h1 class="vi-brand">Virtual Inve$tor<span class="vi-tm">tm</span></h1>
       <p class="vi-sub">Log in to trade the market against five rivals.</p>
+      <p class="vi-sub"><a id="vi-manual" href="manual.html" target="_blank" rel="noopener">Manual — how to play</a></p>
       <div class="vi-auth">
         <label>Player <input id="vi-user" autocomplete="username" /></label>
         <label>Password <input id="vi-pass" type="password" autocomplete="current-password" /></label>
@@ -121,7 +122,7 @@ export function mountLaunchPad(
       try {
         const banks: BankResponse[] = await client.banks();
         bank.innerHTML = banks
-          .map((entry) => `<option value="${entry.bankId}">${entry.displayName} — ${entry.feePerShare}/share, min $${entry.ticketMinimum}, deriv ${(entry.seriesRate * 100).toFixed(2)}% min $${entry.seriesMinimum}</option>`)
+          .map((entry) => `<option value="${entry.bankId}">${entry.displayName} — ${entry.feePerShare}/share, min $${entry.ticketMinimum}, deriv ${(entry.seriesRate * 100).toFixed(2)}% min $${entry.seriesMinimum}, margin ×${entry.marginRateMultiplier} borrow ${(entry.borrowFeeDailyRate * 100).toFixed(2)}%/d</option>`)
           .join('');
       } catch (cause) {
         error.textContent = friendlyError(cause, {}, 'Could not load banks — is the server running?');

@@ -108,9 +108,12 @@ public final class WarmupGenerator {
             if (source == null) {
                 continue;
             }
+            // Warm-up runs before tick 0, so each leg is priced at its full
+            // session tenor: E1 ≈ one third of yearsToBell, E2 ≈ two thirds.
+            double yearsForExpiry = yearsToBell * terms.expiry() / SeriesSymbols.EXPIRY_BELL;
             List<Bar> bars = new ArrayList<>(source.size());
             for (Bar bar : source) {
-                bars.add(seriesBar(series, terms, underlying, bar, yearsToBell));
+                bars.add(seriesBar(series, terms, underlying, bar, yearsForExpiry));
             }
             derived.put(series.ticker(), List.copyOf(bars));
         }

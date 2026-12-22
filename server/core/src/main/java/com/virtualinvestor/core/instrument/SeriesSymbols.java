@@ -22,7 +22,30 @@ import java.util.regex.Pattern;
 public final class SeriesSymbols {
 
     private static final Pattern SERIES =
-            Pattern.compile("^([A-Z0-9]+)-(F|C(\\d+(?:\\.\\d+)?)|P(\\d+(?:\\.\\d+)?))$");
+            Pattern.compile("^([A-Z0-9]+)-(F|C(\\d+(?:\\.\\d+)?)|P(\\d+(?:\\.\\d+)?))(?:-E([123]))?$");
+
+    /** Expiry legs per round: E1 ≈ one third, E2 ≈ two thirds, E3 = the bell. */
+    public static final int EXPIRY_E1 = 1;
+    public static final int EXPIRY_E2 = 2;
+    public static final int EXPIRY_BELL = 3;
+
+    /**
+     * Tick at which an expiry leg settles, as a fraction of the round duration.
+     * E1 ≈ one third, E2 ≈ two thirds, E3 = the bell (duration tick).
+     */
+    public static long expiryTick(int expiry, long durationTicks) {
+        if (expiry < EXPIRY_E1 || expiry > EXPIRY_BELL) {
+            throw new IllegalArgumentException("expiry must be E1-E3, was " + expiry);
+        }
+        if (durationTicks <= 0L) {
+            throw new IllegalArgumentException("durationTicks must be positive, was " + durationTicks);
+        }
+        return switch (expiry) {
+            case EXPIRY_E1 -> durationTicks / 3L;
+            case EXPIRY_E2 -> (2L * durationTicks) / 3L;
+            default -> durationTicks;
+        };
+    }
 
     /** What a series symbol denotes. Multiplier is fixed at 1.0 in v1. */
     public enum SeriesKind {
@@ -32,17 +55,25 @@ public final class SeriesSymbols {
     }
 
     /** Resolved terms of a series symbol. {@code strike} is NaN for futures. */
-    public record SeriesTerms(SeriesKind kind, String underlying, double strike, double multiplier) {
+    public record SeriesTerms(SeriesKind kind, String underlying, double strike, double multiplier, int expiry) {
         public SeriesTerms {
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(underlying, "underlying");
             if (multiplier <= 0.0) {
                 throw new IllegalArgumentException("multiplier must be positive, was " + multiplier);
             }
+            if (expiry < EXPIRY_E1 || expiry > EXPIRY_BELL) {
+                throw new IllegalArgumentException("expiry must be E1-E3, was " + expiry);
+            }
         }
 
         public boolean isOption() {
             return kind == SeriesKind.CALL || kind == SeriesKind.PUT;
+        }
+
+        /** True when this series settles at the closing bell (bare or -E3 symbol). */
+        public boolean isBellExpiry() {
+            return expiry == EXPIRY_BELL;
         }
     }
 
@@ -55,19 +86,37 @@ public final class SeriesSymbols {
     }
 
     public static String callSymbol(String underlying, double strike) {
-        return optionSymbol(underlying, strike, "C");
+        return optionSymbol(underlying, strike, "C", EXPIRY_BELL);
     }
 
     public static String putSymbol(String underlying, double strike) {
-        return optionSymbol(underlying, strike, "P");
+        return optionSymbol(underlying, strike, "P", EXPIRY_BELL);
+    }
+
+    /** Option symbol for an explicit expiry leg (1-3, bare symbols mean E3). */
+    public static String callSymbol(String underlying, double strike, int expiry) {
+        return optionSymbol(underlying, strike, "C", expiry);
+    }
+
+    /** Option symbol for an explicit expiry leg (1-3, bare symbols mean E3). */
+    public static String putSymbol(String underlying, double strike, int expiry) {
+        return optionSymbol(underlying, strike, "P", expiry);
     }
 
     private static String optionSymbol(String underlying, double strike, String leg) {
+        return optionSymbol(underlying, strike, leg, EXPIRY_BELL);
+    }
+
+    private static String optionSymbol(String underlying, double strike, String leg, int expiry) {
         requireUnderlying(underlying);
         if (!Double.isFinite(strike) || strike <= 0.0) {
             throw new IllegalArgumentException("strike must be a positive finite price, was " + strike);
         }
-        return underlying + "-" + leg + strikeText(strike);
+        if (expiry < EXPIRY_E1 || expiry > EXPIRY_BELL) {
+            throw new IllegalArgumentException("expiry must be E1-E3, was " + expiry);
+        }
+        String base = underlying + "-" + leg + strikeText(strike);
+        return expiry == EXPIRY_BELL ? base : base + "-E" + expiry;
     }
 
     /** Canonical strike text: plain decimal with trailing zeros stripped. */
@@ -87,15 +136,17 @@ public final class SeriesSymbols {
         String underlying = matcher.group(1);
         String leg = matcher.group(2);
         if (leg.equals("F")) {
-            return Optional.of(new SeriesTerms(SeriesKind.FUTURE, underlying, Double.NaN, 1.0));
+            return Optional.of(new SeriesTerms(SeriesKind.FUTURE, underlying, Double.NaN, 1.0, EXPIRY_BELL));
         }
         String strikeText = leg.startsWith("C") ? matcher.group(3) : matcher.group(4);
         double strike = Double.parseDouble(strikeText);
         if (!(strike > 0.0)) {
             return Optional.empty();
         }
+        String expiryText = matcher.group(5);
+        int expiry = expiryText == null ? EXPIRY_BELL : Integer.parseInt(expiryText);
         SeriesKind kind = leg.startsWith("C") ? SeriesKind.CALL : SeriesKind.PUT;
-        return Optional.of(new SeriesTerms(kind, underlying, strike, 1.0));
+        return Optional.of(new SeriesTerms(kind, underlying, strike, 1.0, expiry));
     }
 
     public static boolean isSeriesSymbol(String symbol) {

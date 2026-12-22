@@ -38,7 +38,8 @@ public final class WireMapper {
     public static WireMessage.AccountDto account(Account account) {
         return new WireMessage.AccountDto(
                 account.participantId(), account.cash(), account.realizedPnl(), account.feesPaid(),
-                account.lockedMargin());
+                account.lockedMargin(), account.debit(), account.interestAccrued(),
+                account.restrictedCollateral());
     }
 
     public static WireMessage.PositionDto position(String participantId, Position position) {
@@ -80,6 +81,12 @@ public final class WireMapper {
             return new Command.CancelOrder(
                     tokenOr(cancel.clientToken(), cancel.orderId(), tick, "cancel"),
                     cancel.orderId(), tick);
+        }
+        if (payload instanceof WireMessage.ExerciseOptionCommand exercise) {
+            return new Command.ExerciseOption(
+                    tokenOr(exercise.clientToken(), participantId + "-exercise-" + exercise.symbol(), tick,
+                            "exercise"),
+                    participantId, exercise.symbol(), tick);
         }
         throw new IllegalArgumentException("not an order command: " + payload.getClass().getSimpleName());
     }

@@ -135,7 +135,8 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
     private static boolean isOrderCommand(WireMessage.Payload payload) {
         return payload instanceof WireMessage.PlaceOrderCommand
                 || payload instanceof WireMessage.ModifyOrderCommand
-                || payload instanceof WireMessage.CancelOrderCommand;
+                || payload instanceof WireMessage.CancelOrderCommand
+                || payload instanceof WireMessage.ExerciseOptionCommand;
     }
 
     @Override

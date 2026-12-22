@@ -30,6 +30,9 @@ export interface LiveAccount {
   realizedPnl: number;
   feesPaid: number;
   lockedMargin: number;
+  debit: number;
+  interestAccrued: number;
+  restrictedCollateral: number;
 }
 
 export interface TradeState {
@@ -97,7 +100,9 @@ export class VirtualInvestorTradeFeed {
       this.emit();
     } else if (payload.type === 'account') {
       this.account = { cash: Number(payload.cash), realizedPnl: Number(payload.realizedPnl ?? 0),
-        feesPaid: Number(payload.feesPaid ?? 0), lockedMargin: Number(payload.lockedMargin ?? 0) };
+        feesPaid: Number(payload.feesPaid ?? 0), lockedMargin: Number(payload.lockedMargin ?? 0),
+        debit: Number(payload.debit ?? 0), interestAccrued: Number(payload.interestAccrued ?? 0),
+        restrictedCollateral: Number(payload.restrictedCollateral ?? 0) };
       // eslint-disable-next-line no-console
       console.info(`[vi] account cash=${payload.cash} realized=${payload.realizedPnl ?? 0} fees=${payload.feesPaid ?? 0} locked=${payload.lockedMargin ?? 0}`);
       this.emit();

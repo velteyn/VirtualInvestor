@@ -90,4 +90,35 @@ class AccountDerivativesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> account.applyFuturesFill("NVDO-F", OrderSide.BUY, 1L, 640.0, -1.0));
     }
+
+    @Test
+    void exerciseItmCallCreditsIntrinsicAndCloses() {
+        Account account = new Account("h1", 100_000.0);
+        account.applyOptionFill("NVDO-C640-E1", OrderSide.BUY, 5L, 12.0);
+
+        assertEquals(60.0, account.exerciseOption("NVDO-C640-E1", 652.0), EPS);
+        assertTrue(account.position("NVDO-C640-E1").isFlat());
+        assertEquals(100_000.0 - 60.0 + 60.0, account.cash(), EPS);
+        // (12 intrinsic - 12 premium) * 5
+        assertEquals(0.0, account.realizedPnl(), EPS);
+    }
+
+    @Test
+    void exerciseOtmPutLapsesForZero() {
+        Account account = new Account("h1", 100_000.0);
+        account.applyOptionFill("NVDO-P640", OrderSide.BUY, 5L, 12.0);
+
+        assertEquals(0.0, account.exerciseOption("NVDO-P640", 660.0), EPS);
+        assertTrue(account.position("NVDO-P640").isFlat());
+        assertEquals(-60.0, account.realizedPnl(), EPS);
+    }
+
+    @Test
+    void exerciseWithoutLongRejected() {
+        Account account = new Account("h1", 100_000.0);
+        account.applyOptionFill("NVDO-C640", OrderSide.SELL, 5L, 12.0);
+        assertThrows(IllegalArgumentException.class, () -> account.exerciseOption("NVDO-C640", 700.0));
+        assertThrows(IllegalArgumentException.class, () -> account.exerciseOption("NVDO-F", 640.0));
+        assertThrows(IllegalArgumentException.class, () -> account.exerciseOption("NVDO-C640", -1.0));
+    }
 }

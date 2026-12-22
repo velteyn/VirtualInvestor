@@ -13,15 +13,15 @@ bell or it expires worthless.
 
 The system SHALL list, per tradeable underlying, a small fixed set of strikes
 (at-the-money plus fixed steps above and below at listing time) in both call
-and put flavors, each carrying metadata: series symbol, underlying ticker,
-call/put flag, strike, premium tick, quantity grid, and expiry fixed at the
-round's closing bell.
+and put flavors across exactly three intra-round expiries (soon / mid / bell),
+each carrying metadata: series symbol (with expiry suffix), underlying ticker,
+call/put flag, strike, expiry tick, premium tick, quantity grid.
 
-#### Scenario: Chain lists around the reference price
+#### Scenario: Chain lists three expiries
 
 - **WHEN** a client requests the option chain for an underlying
-- **THEN** the system returns call and put series at each listed strike with
-  their metadata and asset class OPT
+- **THEN** the system returns call and put series at each listed strike for
+  each of the three expiries with asset class OPT
 
 #### Scenario: Unknown series rejected
 
@@ -31,14 +31,19 @@ round's closing bell.
 ### Requirement: Deterministic premia
 
 Every option premium SHALL be a pure function of the round seed, the ordered
-event log, and the underlying's observable state (price, time to bell,
-configured volatility), so the same inputs always yield the same premium and
-replays stay exact.
+event log, and the underlying's observable state (price, time to that series'
+expiry, configured volatility), so the same inputs always yield the same premium
+and replays stay exact.
 
 #### Scenario: Same state, same premium
 
 - **WHEN** the same underlying state recurs in a replay
 - **THEN** the quoted premium for a given series is identical to the original run
+
+#### Scenario: Near expiry decays faster
+
+- **WHEN** the same spot recurs far from and near to a series' expiry
+- **THEN** the near-expiry premium is lower-or-equal for the same strike
 
 ### Requirement: Premium settlement at fill
 
@@ -55,11 +60,11 @@ both sides before emitting events.
 
 ### Requirement: Cash auto-exercise at the bell
 
-At the closing auction the system SHALL cash-settle every open option series:
-in-the-money contracts pay intrinsic value (call: close minus strike; put:
-strike minus close, floored at zero) times quantity, out-of-the-money contracts
-expire worthless, and all option positions close with settlement P&L folded
-into realized P&L.
+At each listed expiry the system SHALL cash-settle every open option series
+for that expiry: in-the-money contracts pay intrinsic value (call: mark minus
+strike; put: strike minus mark, floored at zero) times quantity,
+out-of-the-money contracts expire worthless, and those positions close with
+settlement P&L folded into realized P&L.
 
 #### Scenario: ITM call pays intrinsic
 
@@ -72,6 +77,12 @@ into realized P&L.
 - **WHEN** the closing price leaves an option out of the money
 - **THEN** the position closes with no settlement payment
 
+#### Scenario: Mid-round expiry settles its leg only
+
+- **WHEN** the soon expiry passes with an ITM call and an OTM put open plus
+  bell-expiry positions
+- **THEN** only the soon-expiry positions close and settle, bell positions stay open
+
 ### Requirement: Halt inheritance
 
 A halt of the underlying equity SHALL halt its option series for the same
@@ -81,3 +92,14 @@ period, refusing new orders with a reason naming the halted underlying.
 
 - **WHEN** the underlying is halted and an order for its option arrives
 - **THEN** the order is refused until the halt expires
+
+### Requirement: Expiry symbol convention
+
+Option series symbols SHALL carry an expiry suffix (e.g. `NVDO-C640-E1`,
+`-E2`, `-E3` mapping to soon / mid / bell); symbols without a suffix keep
+meaning the bell expiry for backward compatibility.
+
+#### Scenario: Old symbol still works
+
+- **WHEN** an order names `NVDO-C640` with no suffix
+- **THEN** the system treats it as the bell-expiry series

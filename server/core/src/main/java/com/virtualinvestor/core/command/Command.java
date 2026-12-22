@@ -41,6 +41,13 @@ public sealed interface Command {
             long tick) implements Command {
     }
 
+    record ExerciseOption(
+            String commandId,
+            String participantId,
+            String symbol,
+            long tick) implements Command {
+    }
+
     record SetArmed(
             String commandId,
             String participantId,

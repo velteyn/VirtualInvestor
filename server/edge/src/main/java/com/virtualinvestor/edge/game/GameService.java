@@ -277,7 +277,8 @@ public class GameService {
     private void tariff(com.virtualinvestor.runtime.RunningRound live, String seat, PlayerStore.Player player) {
         players.store().bank(player.bankId()).ifPresent(bank -> live.setFeeSchedule(seat,
                 com.virtualinvestor.runtime.FeeSchedule.fixed(bank.feePerShare(), bank.ticketMinimum(),
-                        bank.seriesRate(), bank.seriesMinimum())));
+                        bank.seriesRate(), bank.seriesMinimum(), bank.marginRateMultiplier(),
+                        bank.borrowFeeDailyRate())));
     }
 
     /** Settlement write-back: every seated human's final account becomes their stored purse. */

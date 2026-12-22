@@ -8,10 +8,16 @@ Defines how a participant's trading is bounded by its equity, so no participant 
 
 ### Requirement: Orders sized relative to equity
 
-Each participant SHALL size its orders as a bounded fraction of its current equity, so order size scales with the account rather than being a fixed quantity independent of it. For derivatives, sizing SHALL be assessed on
-notional exposure (futures: price times multiplier times quantity; options:
-premium times quantity for longs, strike-based exposure for shorts) against
-the same fraction bounds, with margin availability as an additional hard cap.
+Each participant SHALL size its orders as a bounded fraction of its current
+equity, where buying power for margined stock buys equals
+cash + marginAvailable − lockedMargin capped by the 50% initial-margin rule,
+and sizing SHALL count debit and accrued interest against equity. Derivative
+sizing is unchanged (notional exposure plus margin as a hard cap).
+
+#### Scenario: Margin extends buying power
+
+- **WHEN** a player with 10,000 cash and no positions sizes a stock buy
+- **THEN** up to 20,000 of cost is sizable subject to the fraction bound
 
 #### Scenario: Size falls as equity falls
 

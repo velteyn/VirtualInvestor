@@ -24,8 +24,9 @@ public final class InstrumentUniverse {
     private final List<Instrument> instruments;
     private final Map<String, Instrument> byTicker;
     private final Instrument index;
+    private final Map<String, BorrowStatus> borrowByTicker;
 
-    private InstrumentUniverse(List<Instrument> instruments) {
+    private InstrumentUniverse(List<Instrument> instruments, Map<String, BorrowStatus> borrowByTicker) {
         this.instruments = List.copyOf(instruments);
         Map<String, Instrument> map = new LinkedHashMap<>();
         for (Instrument instrument : instruments) {
@@ -46,6 +47,15 @@ public final class InstrumentUniverse {
             }
         }
         this.index = foundIndex;
+        Map<String, BorrowStatus> borrow = new LinkedHashMap<>(borrowByTicker);
+        for (Instrument instrument : instruments) {
+            borrow.putIfAbsent(instrument.ticker(), BorrowStatus.BORROWABLE);
+        }
+        this.borrowByTicker = Collections.unmodifiableMap(borrow);
+    }
+
+    private InstrumentUniverse(List<Instrument> instruments) {
+        this(instruments, Collections.emptyMap());
     }
 
     public static InstrumentUniverse defaultUniverse() {
@@ -57,6 +67,26 @@ public final class InstrumentUniverse {
         return new InstrumentUniverse(instruments);
     }
 
+    /** Build a universe with explicit per-name borrow flags (tests, scenarios). */
+    public static InstrumentUniverse of(List<Instrument> instruments, Map<String, BorrowStatus> borrowByTicker) {
+        return new InstrumentUniverse(instruments, borrowByTicker);
+    }
+
+    /**
+     * Stock-borrow status for short selling: the index is never borrowable;
+     * series resolve through their underlying; anything unlisted defaults to
+     * borrowable so synthetic books keep working.
+     */
+    public BorrowStatus borrowStatus(String ticker) {
+        Optional<SeriesSymbols.SeriesTerms> series = SeriesSymbols.parse(ticker);
+        String base = series.map(SeriesSymbols.SeriesTerms::underlying).orElse(ticker);
+        Instrument instrument = byTicker.get(base);
+        if (instrument != null && instrument.isIndex()) {
+            return BorrowStatus.UNBORROWABLE;
+        }
+        return borrowByTicker.getOrDefault(base, BorrowStatus.BORROWABLE);
+    }
+
     /**
      * A round universe: the base universe plus its listed derivative series (design D1).
      * Deterministic: the same base always yields the same series in the same order.
@@ -64,7 +94,7 @@ public final class InstrumentUniverse {
     public static InstrumentUniverse withSeries(InstrumentUniverse base) {
         List<Instrument> combined = new ArrayList<>(base.all());
         combined.addAll(SeriesLister.list(base));
-        return new InstrumentUniverse(combined);
+        return new InstrumentUniverse(combined, base.borrowByTicker);
     }
 
     public static InstrumentUniverse fromClasspath(String resource) {
@@ -98,10 +128,13 @@ public final class InstrumentUniverse {
             columns.put(header[i].trim(), i);
         }
         List<Instrument> parsed = new ArrayList<>(lines.size() - 1);
+        Map<String, BorrowStatus> borrowByTicker = new LinkedHashMap<>();
+        boolean hasBorrow = columns.containsKey("borrow");
         for (int i = 1; i < lines.size(); i++) {
             String[] cells = lines.get(i).split(",", -1);
+            String ticker = cell(cells, columns, "ticker");
             parsed.add(new Instrument(
-                    cell(cells, columns, "ticker"),
+                    ticker,
                     cell(cells, columns, "name"),
                     cell(cells, columns, "sector"),
                     InstrumentType.valueOf(cell(cells, columns, "type")),
@@ -113,8 +146,21 @@ public final class InstrumentUniverse {
                     Double.parseDouble(cell(cells, columns, "baseVolatility")),
                     Double.parseDouble(cell(cells, columns, "marketBeta")),
                     Double.parseDouble(cell(cells, columns, "sectorBeta"))));
+            if (hasBorrow) {
+                String raw = cells.length > columns.get("borrow")
+                        ? cells[columns.get("borrow")].trim()
+                        : "";
+                if (!raw.isEmpty()) {
+                    try {
+                        borrowByTicker.put(ticker, BorrowStatus.valueOf(raw));
+                    } catch (IllegalArgumentException unknown) {
+                        throw new IllegalArgumentException(
+                                "unknown borrow status for " + ticker + ": " + raw);
+                    }
+                }
+            }
         }
-        return new InstrumentUniverse(parsed);
+        return new InstrumentUniverse(parsed, borrowByTicker);
     }
 
     private static String cell(String[] cells, Map<String, Integer> columns, String name) {

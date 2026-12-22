@@ -32,6 +32,7 @@ public interface WireMessage {
             @JsonSubTypes.Type(value = PlaceOrderCommand.class, name = "placeOrder"),
             @JsonSubTypes.Type(value = ModifyOrderCommand.class, name = "modifyOrder"),
             @JsonSubTypes.Type(value = CancelOrderCommand.class, name = "cancelOrder"),
+            @JsonSubTypes.Type(value = ExerciseOptionCommand.class, name = "exerciseOption"),
             @JsonSubTypes.Type(value = JoinRound.class, name = "joinRound"),
             @JsonSubTypes.Type(value = ResyncRequest.class, name = "resync"),
             @JsonSubTypes.Type(value = ResyncResult.class, name = "resyncResult"),
@@ -59,6 +60,11 @@ public interface WireMessage {
     /** A client request to cancel a working order. */
     @JsonTypeName("cancelOrder")
     record CancelOrderCommand(String clientToken, String orderId) implements WireMessage.Payload {
+    }
+
+    /** A client request to exercise a net-long option position for cash at intrinsic value. */
+    @JsonTypeName("exerciseOption")
+    record ExerciseOptionCommand(String clientToken, String symbol) implements WireMessage.Payload {
     }
 
     /** Sent on connect so the client learns the protocol version. */
@@ -109,7 +115,7 @@ public interface WireMessage {
 
     @JsonTypeName("account")
     record AccountDto(String participantId, double cash, double realizedPnl, double feesPaid,
-            double lockedMargin)
+            double lockedMargin, double debit, double interestAccrued, double restrictedCollateral)
             implements WireMessage.Payload {
     }
 

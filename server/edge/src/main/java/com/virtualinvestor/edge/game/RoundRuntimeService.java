@@ -200,7 +200,8 @@ public class RoundRuntimeService {
         }
         frames.add(new WireMessage.AccountDto(
                 participantId, account.cash(), account.realizedPnl(), account.feesPaid(),
-                account.lockedMargin()));
+                account.lockedMargin(), account.debit(), account.interestAccrued(),
+                account.restrictedCollateral()));
         return frames;
     }
 

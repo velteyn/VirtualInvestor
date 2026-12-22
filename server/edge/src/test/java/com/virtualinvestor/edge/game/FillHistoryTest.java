@@ -55,15 +55,19 @@ class FillHistoryTest {
         List<SequencedEvent> events = List.of(
                 new SequencedEvent(1L, new GameEvent.FuturesSettled("human", "NVDO-F", 5L, 650.0, 60L)),
                 new SequencedEvent(2L, new GameEvent.OptionSettled("rival-1", "NVDO-C640", 5L, 10.0, 60L)),
-                new SequencedEvent(3L, new GameEvent.OptionSettled("human", "NVDO-P640", 5L, 0.0, 60L)));
+                new SequencedEvent(3L, new GameEvent.OptionSettled("human", "NVDO-P640", 5L, 0.0, 60L)),
+                new SequencedEvent(4L, new GameEvent.OptionExercised("human", "NVDO-C640-E1", 5L, 12.0, 61L)));
 
         List<FillHistory.FillRow> rows = FillHistory.fold(events, "human", FeeSchedule.none());
 
-        assertEquals(2, rows.size());
+        assertEquals(3, rows.size());
         assertEquals("NVDO-F", rows.get(0).symbol());
         assertEquals(650.0, rows.get(0).price(), 1e-9);
         assertEquals(0.0, rows.get(0).fee(), 1e-9);
         assertEquals("NVDO-P640", rows.get(1).symbol());
+        assertEquals("exercise", rows.get(2).orderId());
+        assertEquals("NVDO-C640-E1", rows.get(2).symbol());
+        assertEquals(12.0, rows.get(2).price(), 1e-9);
     }
 
     @Test

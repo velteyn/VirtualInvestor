@@ -12,8 +12,9 @@ import java.util.Objects;
  * which maintains the average entry price, realizes profit when a position is reduced or
  * flipped, and moves cash. Futures fills go through {@link #applyFuturesFill}, which locks
  * margin instead of exchanging notional; option fills go through {@link #applyOptionFill},
- * which settles premium like an equity fill. Equity is cash plus the mark-to-market value
- * of open positions (unrealized P&L for futures, whose entry exchanges no cash).
+ * which settles premium like an equity fill. Equity is cash plus restricted
+ * collateral plus the mark-to-market value of open positions (unrealized P&L
+ * for futures, whose entry exchanges no cash), net of any margin debit.
  */
 public final class Account {
 
@@ -23,6 +24,14 @@ public final class Account {
     private double cash;
     private double realizedPnl;
     private double feesPaid;
+    /** Margin loan owed to the broker (Reg-T cash borrowing); zero when unlevered. */
+    private double debit;
+    /** Cumulative interest posted on the debit, for display (portfolio-tab). */
+    private double interestAccrued;
+    /** Cumulative stock-borrow fees capitalized into the debit. */
+    private double borrowFeesAccrued;
+    /** Short proceeds held as collateral; released when the short closes. */
+    private double restrictedCollateral;
     private final Map<String, Double> realizedBySymbol = new LinkedHashMap<>();
     private final Map<String, Double> lockedBySymbol = new LinkedHashMap<>();
 
@@ -49,6 +58,103 @@ public final class Account {
     /** Broker fees paid (player-accounts 4.2/5.1): deducted from cash per execution. */
     public double feesPaid() {
         return feesPaid;
+    }
+
+    /** Margin loan owed (margin-accounts 1.1); zero when the book is unlevered. */
+    public double debit() {
+        return debit;
+    }
+
+    /**
+     * Short-sale proceeds held as restricted collateral (margin-accounts 2.2):
+     * excluded from free buying power until the short closes.
+     */
+    public double restrictedCollateral() {
+        return restrictedCollateral;
+    }
+
+    /** Cumulative interest posted on the debit, for the portfolio header. */
+    public double interestAccrued() {
+        return interestAccrued;
+    }
+
+    /** Cumulative stock-borrow fees capitalized into the debit. */
+    public double borrowFeesAccrued() {
+        return borrowFeesAccrued;
+    }
+
+    /**
+     * Capitalize a stock-borrow fee: unpaid borrow fees finance the short, so
+     * the debit (not free cash) absorbs them and later interest compounds them.
+     * Returns the amount accrued.
+     */
+    public double accrueBorrowFee(double amount) {
+        if (!Double.isFinite(amount) || amount < 0.0) {
+            throw new IllegalArgumentException("borrow fee must be finite and non-negative, was " + amount);
+        }
+        if (amount == 0.0) {
+            return 0.0;
+        }
+        debit += amount;
+        borrowFeesAccrued += amount;
+        return amount;
+    }
+
+    /**
+     * Borrow cash against collateral: spendable cash rises and the debit
+     * rises by the same amount. Margin validation caps the amount up front.
+     */
+    public void borrow(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) {
+            throw new IllegalArgumentException("borrow amount must be positive, was " + amount);
+        }
+        cash += amount;
+        debit += amount;
+    }
+
+    /**
+     * Post one day of interest on the debit at {@code dailyRate}: the debit
+     * grows by rate × debit and the cumulative tally rises with it.
+     * Returns the interest posted (zero when unlevered).
+     */
+    public double accrueInterest(double dailyRate) {
+        if (!Double.isFinite(dailyRate) || dailyRate < 0.0) {
+            throw new IllegalArgumentException("dailyRate must be finite and non-negative, was " + dailyRate);
+        }
+        if (debit <= 0.0) {
+            return 0.0;
+        }
+        double interest = debit * dailyRate;
+        debit += interest;
+        interestAccrued += interest;
+        return interest;
+    }
+
+    /**
+     * Apply a cash credit debit-first: proceeds reduce the margin loan before
+     * they increase free cash, so closing winners visibly repays the loan.
+     */
+    public void creditProceeds(double amount) {
+        if (!Double.isFinite(amount) || amount < 0.0) {
+            throw new IllegalArgumentException("proceeds must be finite and non-negative, was " + amount);
+        }
+        double toDebit = Math.min(debit, amount);
+        debit -= toDebit;
+        cash += amount - toDebit;
+    }
+
+    /**
+     * Repay the debit from free cash, up to the amount available and owed.
+     * Returns the amount actually repaid.
+     */
+    public double repay(double amount) {
+        if (!Double.isFinite(amount) || amount < 0.0) {
+            throw new IllegalArgumentException("repay amount must be finite and non-negative, was " + amount);
+        }
+        double paid = Math.min(Math.min(cash, amount), debit);
+        cash -= paid;
+        debit -= paid;
+        return paid;
     }
 
     /** Realized P&L attributed to one symbol (portfolio-tab 1.1); zero when never closed. */
@@ -103,8 +209,40 @@ public final class Account {
             throw new IllegalArgumentException("fill quantity must be positive");
         }
         long signed = side == OrderSide.BUY ? quantity : -quantity;
+        Position before = position(ticker);
         updatePosition(ticker, signed, price);
-        cash += -signed * price;
+        if (side == OrderSide.BUY) {
+            if (before.netQty() < 0L) {
+                // Covering a short: held proceeds return, gain or loss settles in cash.
+                long closedShort = Math.min(-before.netQty(), quantity);
+                double released = Math.min(restrictedCollateral, closedShort * before.avgPrice());
+                restrictedCollateral -= released;
+                cash += released - quantity * price;
+            } else {
+                if (cash < quantity * price) {
+                    // Margined buy (pre-approved by the validator): the broker lends
+                    // the shortfall, so cash never goes negative — the debit records it.
+                    borrow(quantity * price - cash);
+                }
+                cash -= quantity * price;
+            }
+            return;
+        }
+        if (before.netQty() > 0L) {
+            long closed = Math.min(before.netQty(), quantity);
+            double closeCredit = closed * price;
+            // Closing a long while levered: sale proceeds repay the loan first.
+            if (debit > 0.0) {
+                creditProceeds(closeCredit);
+            } else {
+                cash += closeCredit;
+            }
+            // Any remainder flips into a short: those proceeds are restricted.
+            restrictedCollateral += (quantity - closed) * price;
+            return;
+        }
+        // Opening or adding to a short: proceeds are held as collateral.
+        restrictedCollateral += quantity * price;
     }
 
     /**
@@ -113,6 +251,32 @@ public final class Account {
      */
     public void applyOptionFill(String ticker, OrderSide side, long quantity, double premium) {
         applyFill(ticker, side, quantity, premium);
+    }
+
+    /**
+     * Exercise a net-long option position for cash at the current mark: long calls
+     * receive {@code max(mark - strike, 0)} per contract, long puts receive
+     * {@code max(strike - mark, 0)}. The position closes and settlement P&L folds
+     * into realized P&L — the same economics as expiry settlement, on demand.
+     * Exercising an OTM position closes it for zero. Returns the credit paid.
+     */
+    public double exerciseOption(String ticker, double mark) {
+        SeriesSymbols.SeriesTerms terms = SeriesSymbols.parse(ticker)
+                .filter(SeriesSymbols.SeriesTerms::isOption)
+                .orElseThrow(() -> new IllegalArgumentException("not an option series: " + ticker));
+        if (!Double.isFinite(mark) || mark <= 0.0) {
+            throw new IllegalArgumentException("mark must be a positive finite price, was " + mark);
+        }
+        Position current = position(ticker);
+        if (current.netQty() <= 0L) {
+            throw new IllegalArgumentException("no net-long position to exercise: " + ticker);
+        }
+        double intrinsic = terms.kind() == SeriesSymbols.SeriesKind.CALL
+                ? Math.max(mark - terms.strike(), 0.0)
+                : Math.max(terms.strike() - mark, 0.0);
+        long quantity = current.netQty();
+        applyOptionFill(ticker, OrderSide.SELL, quantity, intrinsic);
+        return quantity * intrinsic;
     }
 
     /**
@@ -214,7 +378,7 @@ public final class Account {
 
     /** Mark-to-market equity: cash plus the value of open positions. */
     public double equity(Map<String, Double> marks) {
-        double total = cash;
+        double total = cash + restrictedCollateral - debit;
         for (Position position : positions.values()) {
             Double mark = marks.get(position.ticker());
             if (mark == null) {

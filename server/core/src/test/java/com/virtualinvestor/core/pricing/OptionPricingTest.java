@@ -45,6 +45,20 @@ class OptionPricingTest {
     }
 
     @Test
+    void nearExpiryPremiumIsLowerOrEqual() {
+        // Same spot/strike/vol: a nearer expiry (E1 tenor) carries less time
+        // value than a farther one (bell tenor), for both calls and puts.
+        double near = 0.002 / 3.0;
+        double far = 0.002;
+        assertTrue(OptionPricing.call(640.0, 640.0, near, 0.45)
+                <= OptionPricing.call(640.0, 640.0, far, 0.45));
+        assertTrue(OptionPricing.put(640.0, 640.0, near, 0.45)
+                <= OptionPricing.put(640.0, 640.0, far, 0.45));
+        assertTrue(OptionPricing.call(640.0, 660.0, near, 0.45)
+                <= OptionPricing.call(640.0, 660.0, far, 0.45));
+    }
+
+    @Test
     void invalidInputsRejected() {
         assertThrows(IllegalArgumentException.class, () -> OptionPricing.call(-1.0, 640.0, 0.002, 0.45));
         assertThrows(IllegalArgumentException.class, () -> OptionPricing.put(640.0, 0.0, 0.002, 0.45));

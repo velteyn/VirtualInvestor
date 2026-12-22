@@ -59,23 +59,25 @@ public final class SeriesLister {
         double step = strikeStep(underlying.referencePrice(), tick);
         double atm = atmStrike(underlying.referencePrice(), tick);
         List<Instrument> listed = new ArrayList<>();
-        for (int offset = -STRIKES_EACH_SIDE; offset <= STRIKES_EACH_SIDE; offset++) {
-            double strike = Math.rint((atm + offset * step) / tick) * tick;
-            if (!(strike > 0.0)) {
-                continue;
+        for (int expiry = SeriesSymbols.EXPIRY_E1; expiry <= SeriesSymbols.EXPIRY_BELL; expiry++) {
+            for (int offset = -STRIKES_EACH_SIDE; offset <= STRIKES_EACH_SIDE; offset++) {
+                double strike = Math.rint((atm + offset * step) / tick) * tick;
+                if (!(strike > 0.0)) {
+                    continue;
+                }
+                listed.add(option(underlying, strike, true, expiry));
+                listed.add(option(underlying, strike, false, expiry));
             }
-            listed.add(option(underlying, strike, true));
-            listed.add(option(underlying, strike, false));
         }
         return listed;
     }
 
-    private static Instrument option(Instrument underlying, double strike, boolean call) {
+    private static Instrument option(Instrument underlying, double strike, boolean call, int expiry) {
         double ref = underlying.referencePrice();
         double intrinsic = call ? Math.max(ref - strike, 0.0) : Math.max(strike - ref, 0.0);
         String symbol = call
-                ? SeriesSymbols.callSymbol(underlying.ticker(), strike)
-                : SeriesSymbols.putSymbol(underlying.ticker(), strike);
+                ? SeriesSymbols.callSymbol(underlying.ticker(), strike, expiry)
+                : SeriesSymbols.putSymbol(underlying.ticker(), strike, expiry);
         String name = underlying.name() + " " + SeriesSymbols.strikeText(strike) + (call ? " Call" : " Put");
         return new Instrument(
                 symbol,

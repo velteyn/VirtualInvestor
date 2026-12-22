@@ -41,13 +41,18 @@ public final class FillHistory {
                         : acc.update(report));
             } else if (sequenced.event() instanceof GameEvent.FuturesSettled fill) {
                 if (fill.participantId().equals(participantId)) {
-                    settled.add(settlementRow(fill.symbol(), fill.quantity(), fill.settlementPrice(),
-                            fill.tick()));
+                    settled.add(settlementRow("expiry", fill.symbol(), fill.quantity(),
+                            fill.settlementPrice(), fill.tick()));
                 }
             } else if (sequenced.event() instanceof GameEvent.OptionSettled fill) {
                 if (fill.participantId().equals(participantId)) {
-                    settled.add(settlementRow(fill.symbol(), fill.quantity(), fill.settlementPrice(),
-                            fill.tick()));
+                    settled.add(settlementRow("expiry", fill.symbol(), fill.quantity(),
+                            fill.settlementPrice(), fill.tick()));
+                }
+            } else if (sequenced.event() instanceof GameEvent.OptionExercised fill) {
+                if (fill.participantId().equals(participantId)) {
+                    settled.add(settlementRow("exercise", fill.symbol(), fill.quantity(),
+                            fill.settlementPrice(), fill.tick()));
                 }
             }
         }
@@ -64,8 +69,9 @@ public final class FillHistory {
     }
 
     /** A journal row for an expiry/exercise close: no order, no fee, just economics. */
-    private static FillRow settlementRow(String symbol, long quantity, double settlementPrice, long tick) {
-        return new FillRow("expiry", symbol, "CLOSE", "SETTLEMENT", quantity, quantity, settlementPrice,
+    private static FillRow settlementRow(String orderId, String symbol, long quantity, double settlementPrice,
+            long tick) {
+        return new FillRow(orderId, symbol, "CLOSE", "SETTLEMENT", quantity, quantity, settlementPrice,
                 0.0, tick);
     }
 

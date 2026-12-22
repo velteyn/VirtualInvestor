@@ -57,6 +57,7 @@ export function mountLobby(
       <div class="vi-lobby-head">
         <h2>Lobby</h2>
         <span class="vi-sub">Playing as ${escape(username)}</span>
+        <a id="vi-manual" href="manual.html" target="_blank" rel="noopener">Manual</a>
         <button id="vi-logout" title="Log out">Log out</button>
       </div>
       <div class="vi-lobby-row">

@@ -33,11 +33,13 @@ export function mountPanels(
   const column = document.createElement('aside');
   column.className = 'vi-column';
   column.innerHTML = `
-    <section class="vi-panel vi-rivals"><h2>Rivals</h2><ol class="vi-rows"></ol></section>
-    <section class="vi-panel vi-watchlist"><h2>Watchlist</h2>
-      <div class="vi-watch-add"><input type="search" class="vi-watch-q" placeholder="Add symbol…" aria-label="Add watchlist symbol" list="vi-watch-hits" />
-      <datalist id="vi-watch-hits"></datalist></div>
-      <ul class="vi-rows"></ul></section>`;
+    <div class="vi-sidebar-top">
+      <section class="vi-panel vi-rivals"><h2>Rivals</h2><ol class="vi-rows"></ol></section>
+      <section class="vi-panel vi-watchlist"><h2>Watchlist</h2>
+        <div class="vi-watch-add"><input type="search" class="vi-watch-q" placeholder="Add symbol…" aria-label="Add watchlist symbol" list="vi-watch-hits" />
+        <datalist id="vi-watch-hits"></datalist></div>
+        <ul class="vi-rows"></ul></section>
+    </div>`;
   root.appendChild(column);
 
   const strip = document.createElement('section');

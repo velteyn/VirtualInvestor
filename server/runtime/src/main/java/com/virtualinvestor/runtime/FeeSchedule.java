@@ -19,6 +19,22 @@ public interface FeeSchedule {
         return feeFor(filledContracts);
     }
 
+    /**
+     * Multiplier on the preset's daily margin-loan rate (margin-accounts 2.4):
+     * discount banks price leverage cheaper, premium banks dearer. Defaults to 1.
+     */
+    default double marginRateMultiplier() {
+        return 1.0;
+    }
+
+    /**
+     * Daily borrow fee on short stock value, as a fraction of the short mark.
+     * Defaults to zero (unborrowable-by-default schedules stay free of fees).
+     */
+    default double borrowFeeDailyRate() {
+        return 0.0;
+    }
+
     /** No fees (tests and any participant without a bank). */
     static FeeSchedule none() {
         return new FeeSchedule() {
@@ -64,6 +80,35 @@ public interface FeeSchedule {
                     throw new IllegalArgumentException("notional must be finite and non-negative");
                 }
                 return Math.max(seriesMinimum, seriesRate * notional);
+            }
+        };
+    }
+
+    static FeeSchedule fixed(double feePerShare, double ticketMinimum, double seriesRate,
+            double seriesMinimum, double marginRateMultiplier, double borrowFeeDailyRate) {
+        if (marginRateMultiplier < 0.0 || borrowFeeDailyRate < 0.0) {
+            throw new IllegalArgumentException("margin terms must not be negative");
+        }
+        FeeSchedule base = fixed(feePerShare, ticketMinimum, seriesRate, seriesMinimum);
+        return new FeeSchedule() {
+            @Override
+            public double feeFor(long filledQuantity) {
+                return base.feeFor(filledQuantity);
+            }
+
+            @Override
+            public double feeForSeries(long filledContracts, double notional) {
+                return base.feeForSeries(filledContracts, notional);
+            }
+
+            @Override
+            public double marginRateMultiplier() {
+                return marginRateMultiplier;
+            }
+
+            @Override
+            public double borrowFeeDailyRate() {
+                return borrowFeeDailyRate;
             }
         };
     }

@@ -257,8 +257,9 @@ public final class RunningRound {
             if (breaker != null) {
                 breakers.put(instrument.ticker(), breaker);
             }
-            // Equities are shortable; the index is not.
-            shortPolicies.put(instrument.ticker(), config.preset().newShortSalePolicy(!instrument.isIndex()));
+            // Equities are shortable; the index is not. Borrow flags gate crowded names.
+            shortPolicies.put(instrument.ticker(), config.preset().newShortSalePolicy(!instrument.isIndex(),
+                    universe.borrowStatus(instrument.ticker())));
         }
 
         List<NewsItem> timeline = new NewsGenerator(universe, streams, RANDOM_NEWS_TICKS, 0.30)
@@ -588,10 +589,9 @@ public final class RunningRound {
             // Makers quote the liquid series subset around derived references; takers
             // never touch series books, so rival strategies stay equities-only.
             Map<String, Double> seriesMarks = marks();
-            double yearsLeft = Math.max(0L, sessionTicks - tick) * stepMillis / (double) YEAR_MILLIS;
             for (String symbol : quotedSeries) {
                 InstrumentEngine engine = engines.get(symbol);
-                double reference = seriesReference(symbol, yearsLeft);
+                double reference = seriesReference(symbol, tick);
                 if (!Double.isFinite(reference) || reference <= 0.0) {
                     continue;
                 }
@@ -615,6 +615,10 @@ public final class RunningRound {
         for (Participant participant : participants) {
             events.addAll(margin.enforce(participant, marks, tick));
         }
+
+        events.addAll(postDueFinancing(tick, marks));
+
+        events.addAll(settleDueExpiries(tick, marks));
 
         events.addAll(formBarEvents(events, tick));
 
@@ -765,6 +769,78 @@ public final class RunningRound {
     }
 
     /**
+     * Intra-round expiry sweeps: when the tick reaches an E1/E2 expiry, settle
+     * that leg's options for every participant at current marks. Later legs
+     * survive; the bell sweep (E3) still runs through full settlement.
+     */
+    private List<GameEvent> settleDueExpiries(long tick, Map<String, Double> marks) {
+        List<GameEvent> events = new ArrayList<>();
+        for (int expiry : new int[] {SeriesSymbols.EXPIRY_E1, SeriesSymbols.EXPIRY_E2}) {
+            if (tick == SeriesSymbols.expiryTick(expiry, sessionTicks)) {
+                events.addAll(Settlement.settleExpiry(participants, marks, tick, expiry));
+            }
+        }
+        return events;
+    }
+
+    /**
+     * Day-stride financing: once per quarter-session, post rate × debit on every
+     * indebted account and borrow fees on every stock short. The interest rate
+     * is the preset base scaled by the seat's bank multiplier; borrow fees are
+     * the bank's daily rate on short value, doubled for hard-to-borrow names.
+     * Pure functions of (balances, rates, tick), so replays agree.
+     */
+    private List<GameEvent> postDueFinancing(long tick, Map<String, Double> marks) {
+        long stride = Math.max(1L, sessionTicks / 4L);
+        if (tick <= 0L || tick % stride != 0L) {
+            return List.of();
+        }
+        List<GameEvent> events = new ArrayList<>();
+        double base = config.preset().marginDailyRate();
+        if (base > 0.0) {
+            for (Participant participant : participants) {
+                double rate = base * feesFor(participant.id()).marginRateMultiplier();
+                if (!(rate > 0.0)) {
+                    continue;
+                }
+                double interest = participant.account().accrueInterest(rate);
+                if (interest > 0.0) {
+                    events.add(new GameEvent.InterestPosted(participant.id(), interest,
+                            participant.account().debit(), tick));
+                }
+            }
+        }
+        events.addAll(postDueBorrowFees(tick, marks));
+        return events;
+    }
+
+    /** Capitalize borrow fees on open stock shorts, one history event per name. */
+    private List<GameEvent> postDueBorrowFees(long tick, Map<String, Double> marks) {
+        List<GameEvent> events = new ArrayList<>();
+        for (Participant participant : participants) {
+            double borrowRate = feesFor(participant.id()).borrowFeeDailyRate();
+            if (!(borrowRate > 0.0)) {
+                continue;
+            }
+            com.virtualinvestor.core.participant.Account account = participant.account();
+            for (com.virtualinvestor.core.participant.Position position : account.positions().values()) {
+                if (position.netQty() >= 0L
+                        || SeriesSymbols.isSeriesSymbol(position.ticker())) {
+                    continue;
+                }
+                double mark = marks.getOrDefault(position.ticker(), position.avgPrice());
+                double multiplier = universe.borrowStatus(position.ticker())
+                        == com.virtualinvestor.core.instrument.BorrowStatus.HARD_TO_BORROW ? 2.0 : 1.0;
+                double fee = Math.abs(position.netQty()) * mark * borrowRate * multiplier;
+                if (account.accrueBorrowFee(fee) > 0.0) {
+                    events.add(new GameEvent.BorrowFeePosted(participant.id(), position.ticker(), fee, tick));
+                }
+            }
+        }
+        return events;
+    }
+
+    /**
      * Game-master early settlement (player-accounts 3.3): close the round now at
      * current marks and publish the settlement events. No-op once settled.
      */
@@ -833,7 +909,8 @@ public final class RunningRound {
         events.add(new GameEvent.PositionUpdated(participantId, symbol, position.netQty(),
                 position.avgPrice(), position.realized(), account.lockedFor(symbol), tick));
         events.add(new GameEvent.AccountUpdated(participantId, account.cash(), account.realizedPnl(),
-                account.feesPaid(), account.lockedMargin(), tick));
+                account.feesPaid(), account.lockedMargin(), account.debit(), account.interestAccrued(),
+                account.restrictedCollateral(), tick));
     }
 
     private static List<GameEvent> rejected(Command.PlaceOrder place, String reason, long tick) {
@@ -906,6 +983,23 @@ public final class RunningRound {
                     return rejected(place, sized.reason(), tick);
                 }
             }
+            if (seriesTerms.isEmpty() && place.side() == com.virtualinvestor.core.domain.OrderSide.BUY) {
+                // Margined stock buys (margin-accounts 2.1): the buyer must cover
+                // the preset initial fraction from free buying power; the
+                // broker lends the rest at fill time.
+                double price = place.price();
+                if (!Double.isFinite(price) || price <= 0.0) {
+                    price = engines.get(place.symbol()).lastPrice();
+                }
+                com.virtualinvestor.core.participant.Account spotAccount =
+                        participant(place.participantId()).account();
+                ValidationResult equitySized = OrderValidator.checkEquitySize(place.side(),
+                        place.quantity(), price, spotAccount.buyingPower(),
+                        config.preset().initialMarginFraction());
+                if (!equitySized.valid()) {
+                    return rejected(place, equitySized.reason(), tick);
+                }
+            }
             long netPosition = participant(place.participantId()).account().position(place.symbol()).netQty();
             ValidationResult shorting = shortPolicies.get(place.symbol())
                     .check(place.side(), netPosition, place.quantity());
@@ -931,7 +1025,63 @@ public final class RunningRound {
             }
             return List.of();
         }
+        if (command instanceof Command.ExerciseOption exercise) {
+            return exerciseOption(exercise, tick);
+        }
         return List.of();
+    }
+
+    /**
+     * Exercise a net-long option position for cash at the current mark. Success
+     * journals the exercise plus fresh position/account frames (no counterparty,
+     * no fee); failure journals a terminal rejection report addressed to the
+     * command id so the sender can match it like any order report.
+     */
+    private List<GameEvent> exerciseOption(Command.ExerciseOption exercise, long tick) {
+        if (session.phase() != SessionPhase.CONTINUOUS) {
+            return List.of(exerciseRejected(exercise, "exercise is available in continuous trading only",
+                    tick));
+        }
+        Optional<SeriesSymbols.SeriesTerms> terms = SeriesSymbols.parse(exercise.symbol());
+        if (terms.isEmpty() || !terms.get().isOption()) {
+            return List.of(exerciseRejected(exercise, "not an option series: " + exercise.symbol(), tick));
+        }
+        com.virtualinvestor.core.participant.Account account =
+                participant(exercise.participantId()).account();
+        if (account.position(exercise.symbol()).netQty() <= 0L) {
+            return List.of(exerciseRejected(exercise,
+                    "no net-long position to exercise: " + exercise.symbol(), tick));
+        }
+        // Intrinsic is a function of the *underlying* price now — the same
+        // input expiry settlement uses — not the option's own last print.
+        Double mark = marks().get(terms.get().underlying());
+        if (mark == null || !Double.isFinite(mark) || mark <= 0.0) {
+            return List.of(exerciseRejected(exercise,
+                    "no underlying mark to exercise against: " + exercise.symbol(), tick));
+        }
+        long quantity = account.position(exercise.symbol()).netQty();
+        double credit = account.exerciseOption(exercise.symbol(), mark);
+        double intrinsic = quantity == 0L ? 0.0 : credit / quantity;
+        com.virtualinvestor.core.participant.Position position = account.position(exercise.symbol());
+        List<GameEvent> events = new ArrayList<>();
+        events.add(new GameEvent.OptionExercised(exercise.participantId(), exercise.symbol(), quantity,
+                intrinsic, tick));
+        events.add(new GameEvent.PositionUpdated(exercise.participantId(), exercise.symbol(),
+                position.netQty(), position.avgPrice(), position.realized(), account.lockedFor(exercise.symbol()),
+                tick));
+        events.add(new GameEvent.AccountUpdated(exercise.participantId(), account.cash(),
+                account.realizedPnl(), account.feesPaid(), account.lockedMargin(), account.debit(),
+                account.interestAccrued(), account.restrictedCollateral(), tick));
+        return events;
+    }
+
+    private static GameEvent.OrderReport exerciseRejected(Command.ExerciseOption exercise, String reason,
+            long tick) {
+        return new GameEvent.OrderReport(
+                exercise.commandId(), exercise.participantId(), exercise.symbol(),
+                com.virtualinvestor.core.domain.OrderSide.SELL, OrderType.MARKET, 0L, 0.0, 0L, 0L,
+                com.virtualinvestor.core.domain.OrderStatus.REJECTED,
+                com.virtualinvestor.core.domain.OrderEventKind.REJECTED, reason, tick);
     }
 
     /** Lookup by id for snapshots and the edge resync path. */
@@ -991,7 +1141,8 @@ public final class RunningRound {
 
     /**
      * The liquid series subset makers quote: every future plus, per equity, the calls
-     * and puts within one strike step of the listing ATM. Deterministic per universe.
+     * and puts within one strike step of the listing ATM in every expiry leg.
+     * Deterministic per universe; same per-leg cap as before, fanned out.
      */
     static java.util.Set<String> quotedSeries(InstrumentUniverse universe) {
         java.util.Set<String> quoted = new java.util.LinkedHashSet<>();
@@ -1003,8 +1154,12 @@ public final class RunningRound {
             for (int offset = -1; offset <= 1; offset++) {
                 double strike = Math.rint((atm + offset * step) / tick) * tick;
                 if (strike > 0.0) {
-                    quoted.add(SeriesSymbols.callSymbol(equity.ticker(), strike));
-                    quoted.add(SeriesSymbols.putSymbol(equity.ticker(), strike));
+                    for (int expiry = SeriesSymbols.EXPIRY_E1;
+                            expiry <= SeriesSymbols.EXPIRY_BELL;
+                            expiry++) {
+                        quoted.add(SeriesSymbols.callSymbol(equity.ticker(), strike, expiry));
+                        quoted.add(SeriesSymbols.putSymbol(equity.ticker(), strike, expiry));
+                    }
                 }
             }
         }
@@ -1012,10 +1167,15 @@ public final class RunningRound {
         return quoted;
     }
 
-    /** Derived quoting reference for a series: spot for futures, formula premium for options. */
-    private double seriesReference(String symbol, double yearsLeft) {
+    /**
+     * Derived quoting reference for a series: spot for futures, formula premium
+     * for options at that series' own expiry tenor (near expiries decay faster).
+     */
+    private double seriesReference(String symbol, long tick) {
         SeriesSymbols.SeriesTerms terms = SeriesSymbols.parse(symbol)
                 .orElseThrow(() -> new IllegalArgumentException("not a listed series: " + symbol));
+        long expiryTick = SeriesSymbols.expiryTick(terms.expiry(), sessionTicks);
+        double yearsLeft = Math.max(0L, expiryTick - tick) * stepMillis / (double) YEAR_MILLIS;
         double spot = engines.get(terms.underlying()).lastPrice();
         double volatility = universe.find(terms.underlying())
                 .map(Instrument::baseVolatility)
