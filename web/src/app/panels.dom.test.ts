@@ -56,6 +56,17 @@ describe('panels mount', () => {
     panels.destroy();
   });
 
+  it('places rivals and watchlist side by side above the ticket', async () => {
+    const { layout, panels } = mount();
+    await flush();
+    const top = layout.querySelector('.vi-sidebar-top');
+    expect(top).not.toBeNull();
+    expect(top?.querySelector('.vi-rivals')).not.toBeNull();
+    expect(top?.querySelector('.vi-watchlist')).not.toBeNull();
+    expect(layout.querySelector('.vi-column')?.firstElementChild).toBe(top);
+    panels.destroy();
+  });
+
   it('shows the locked margin breakout', async () => {
     const { layout, panels } = mount();
     await flush();

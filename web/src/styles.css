@@ -125,6 +125,20 @@ body,
   overflow: hidden;
 }
 
+.vi-sidebar-top {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  flex: 0 0 auto;
+  min-width: 0;
+  background: #0a0b0f;
+}
+
+.vi-sidebar-top .vi-panel {
+  min-width: 0;
+  border-bottom: none;
+}
+
 .vi-column .vi-rivals,
 .vi-column .vi-watchlist {
   flex: 0 0 auto;
