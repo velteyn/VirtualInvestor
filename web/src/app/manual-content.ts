@@ -84,8 +84,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       almost one-for-one, so it behaves like the share with built-in
       leverage.</p>
       <ul>
-        <li><b>Locked margin:</b> opening a future locks 20% of notional
-        (the default initial margin) out of your free cash until you close.</li>
+        <li><b>Locked margin:</b> opening a future locks the preset's initial
+        margin (at least 20% of notional; 50% on REALISTIC) out of your free
+        cash until you close.</li>
         <li><b>Mark-to-market:</b> gains and losses accrue continuously as the
         price moves — a losing future drains equity before the bell.</li>
         <li><b>Settlement:</b> at the closing auction every open future

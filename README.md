@@ -5,30 +5,34 @@ A self-contained, realistic intraday trading game — free software forever
 server; you trade a live market against rival bots and bank market-makers, solo
 or with friends in lobby rooms. Sessions are durable and resumable.
 
-![Live terminal — news-driven session](screenshots/screen2.png)
+![Live terminal — margin portfolio and options expiry ladder](screenshots/screen2.png)
 ![Terminal at the open](screenshots/screen1.png)
 
 ## What you get
 
-- **A market that behaves like one**: 21 spot instruments plus listed
-  derivatives (one future per underlying, European calls and puts at ATM ± 3
-  strikes, all expiring cash-settled at the closing bell), laddered order
-  books,
+- **A market that behaves like one**: 21 spot instruments (20 shares plus the
+  VNDX index) and listed derivatives — one future per underlying, plus calls
+  and puts at ATM ± 3 strikes across three intra-round expiries (soon, mid,
+  and the closing bell), all cash-settled. Laddered order books,
   toxicity-aware market makers that fade and requote, momentum/value/scalper
   rivals, a news-reading hunter and a macro desk that trade headlines with
   human-like delay — plus earnings surprises, rumors that confirm or deny, and
   volatility that clusters.
 - **Real trading**: market, limit, stop and stop-limit orders over a live
-  socket, fees and buying-power guards, short selling with policy, margin
-  floors, circuit breakers, per-symbol realized gains and fill history with
-  markouts.
-- **Leverage and convexity**: futures with locked margin (20% default) and
-  mark-to-market equity, long/short calls and puts with premium settlement and
-  automatic exercise — all deterministic and replay-exact, all flattened at
-  the bell.
+  socket, fees and buying-power guards, short selling with borrow gates and
+  restricted proceeds, Reg-T margin accounts (50% initial / 25% maintenance)
+  with daily debit interest and margin calls, circuit breakers, per-symbol
+  realized gains and fill history with markouts.
+- **Leverage and convexity**: futures with locked margin and mark-to-market
+  equity; long/short calls and puts with premium settlement, bid/ask
+  breakeven ladders, manual American-style cash exercise at intrinsic value,
+  and automatic cash settlement at each expiry — all deterministic and
+  replay-exact, all flattened at the bell.
 - **A portfolio in sections**: one tab with Shares / Futures / Calls / Puts
   sections — futures show margin and variation, options show strike,
-  intrinsic/time split, moneyness and payoff — under a unified account header.
+  intrinsic/time split, moneyness and payoff — under a unified account header
+  with debit, accrued interest, collateral, and the equity ÷ position-value
+  margin ratio.
 - **Multiplayer rooms**: lobby with live games, 6-seat rooms, master start,
   backfill bots for empty seats, locked rosters once the clock runs.
 - **Deterministic**: same seed, same market — every session is reproducible,
@@ -91,28 +95,34 @@ for prose.
 | Start everything (db, sidecar, edge, web) | `./run.sh` | `run.bat` |
 | Stop everything (data kept) | `./stop.sh` | `stop.bat` |
 
-`run.sh`/`run.bat` take `--no-newsroom` to skip the sidecar. The edge
-defaults to `VI_ADMIN_PASSWORD=changeme` with a loud warning when unset —
-set a real one. Logs land in `.run/edge.log` and `.run/web.log`; the
-services restart automatically after a Docker daemon restart
+`run.sh`/`run.bat` take `--no-newsroom` to skip the sidecar. They default to
+`VI_ADMIN_PASSWORD=changeme` with a loud warning when unset — set a real one
+(launching `mvn spring-boot:run` directly leaves admin login disabled until
+`VI_ADMIN_PASSWORD` is set). Logs land in `.run/edge.log` and `.run/web.log`;
+the services restart automatically after a Docker daemon restart
 (`restart: unless-stopped`).
 
 ## Play your first game
 
-1. **Register** on the login page (pick a bank — it sets your fee tariff),
-   then approve the account: open `http://localhost:5173/admin.html`, log in
-   with your `VI_ADMIN_PASSWORD`, and approve the player.
+1. **Register** on the login page (pick a bank — it sets your fee tariff,
+   margin rate, and borrow terms), then approve the account: open
+   `http://localhost:5173/admin.html`, log in with your `VI_ADMIN_PASSWORD`,
+   and approve the player. The **Manual** link on the login page and in the
+   lobby opens the complete player guide in a separate tab.
 2. **Log in** → you land in the **lobby**, listing live games.
 3. **Single-player session**: pick capital / length / preset and start — the
    terminal opens and the clock runs at once.
 4. **Trade** NVDO (or click any watchlist row to chart PEAR, VOLT, TRLL,
    SOCL): set quantity in the ticket, Buy/Sell, Transmit. Use the ticket's
-   Series picker for futures and options (margin/premium preview included).
-   New sessions open
-   with a pre-open and auction phase — the ticket tells you when the market
-   turns continuous (~2 minutes on a 30-minute game).
+   Shares / Futures / Options modes — futures show locked margin, options
+   offer Soon / Mid / Bell expiries over a live strike ladder with premia,
+   bid/ask, breakeven and exercise. Previews show the fee, borrow or premium
+   before you transmit. New sessions open with a pre-open and auction phase
+   — the ticket tells you when the market turns continuous (~2 minutes on a
+   30-minute game).
 5. Watch **Rivals** (leaderboard), **News** (the wire that moves prices),
-   **Portfolio** (positions, gains, fill history).
+   **Portfolio** (positions, margin header, gains, fill history), and
+   **Company** (per-symbol profiles).
 
 ## Play with friends
 
@@ -166,7 +176,8 @@ a browser:
 | API / game server | `server/edge` | `localhost:8080` |
 | Web terminal | `web` (`npm run dev`) | `localhost:5173` (proxies `/api` → `:8080`) |
 | PostgreSQL | `infra/docker-compose.yml` | `localhost:5432` |
-| Game-master password | `VI_ADMIN_PASSWORD` env | empty (admin login disabled) |
+| Game-master password | `VI_ADMIN_PASSWORD` env | empty (admin login disabled); `run.sh`/`run.bat` fall back to `changeme` |
+| Narrator mode | `VI_NARRATOR` env | `template` (also `llama`, `disabled`); `run.sh` uses `llama` with the sidecar |
 
 ## Development
 
@@ -177,9 +188,9 @@ cd web && npm test             # terminal unit tests (Vitest)
 cd web && npm run build        # typecheck + production build
 ```
 
-Docs live in `docs/` (`game-session.md`, `liquidity.md`, `news.md`,
-`calibration.md`, …) and planning in `openspec/` (active changes plus the
-archive of everything built so far).
+Docs live in `docs/` (`game-session.md`, `market-rules.md`, `liquidity.md`,
+`news.md`, `calibration.md`, …) and planning in `openspec/` (active changes
+plus the archive of everything built so far).
 
 ```
 server/            Maven multi-module server
@@ -188,8 +199,9 @@ server/            Maven multi-module server
   persist/         event log, snapshots, player accounts
   runtime/         the live world loop (bots, toxicity, news wiring)
   edge/            Spring Boot REST + WebSocket edge
-web/               TypeScript terminal (Vite + openalgo-charts)
-infra/             docker-compose.yml (PostgreSQL)
+  narrator/        LLM sidecar client + template fallback for newsroom prose
+web/               TypeScript terminal (Vite + openalgo-charts), admin page, manual page
+infra/             docker-compose.yml (PostgreSQL + optional narrator sidecar)
 openspec/          specs, active changes, and the archive
 ```
 
